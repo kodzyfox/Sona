@@ -1,5 +1,5 @@
 import { copy } from './copy.js';
-import { wave } from './wave.js';
+import { wave } from './wave.js?v=2';
 const $ = (q) => document.querySelector(q);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 let lang,

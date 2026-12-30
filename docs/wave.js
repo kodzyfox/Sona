@@ -16,15 +16,15 @@ export function wave(reduced, labels) {
     h,
     ratio,
     frame,
-    visible = true,
+    visible = false,
     playing = !reduced.matches,
-    elapsed = 8,
+    elapsed = 0,
     last = 0;
   const { sin, cos, exp, PI } = Math;
   // Each half is a folded ribbon viewed edge-on. Compress the envelope behind the panel.
   function draw() {
     ctx.clearRect(0, 0, w, h);
-    const t = (elapsed - 8) * 0.62;
+    const t = elapsed * 0.62;
     for (const side of [-1, 1]) {
       ctx.save();
       ctx.translate(w / 2, h / 2);
@@ -111,7 +111,7 @@ export function wave(reduced, labels) {
   }
   function animate(now) {
     if (now - last > 32) {
-      if (last) elapsed += Math.min(0.08, (now - last) / 1000);
+      if (last) elapsed += (now - last) / 1000;
       last = now;
       draw();
     }
@@ -142,7 +142,7 @@ export function wave(reduced, labels) {
   new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
     update();
-  }).observe(signal);
+  }).observe(clock);
   new ResizeObserver(resize).observe(canvas);
   document.addEventListener('visibilitychange', update);
   resize();
