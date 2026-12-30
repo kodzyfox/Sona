@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sona — Диктовка для macOS и Windows</title>
+    <meta
+      name="description"
+      content="Превращайте речь в текст прямо на компьютере. Локальная диктовка для macOS и Windows с TinyASR. Бесплатно, без аккаунта."
+    />
+    <meta name="theme-color" content="#09090b" />
+    <meta property="og:title" content="Sona — Offline voice dictation" />
+    <meta
+      property="og:description"
+      content="Turn speech into text on your own computer. Free and open source for macOS and Windows."
+    />
+    <meta property="og:image" content="https://kodzyfox.github.io/Sona/assets/en-dictation.png" />
+    <link rel="icon" href="assets/sona.svg" />
+    <link rel="stylesheet" href="site.css" />
+    <script type="module" src="site.js"></script>
+  </head>
+  <body id="top">
+    <svg xmlns="http://www.w3.org/2000/svg" class="icons" aria-hidden="true">
+      <symbol id="apple" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          d="M17.1 12.6c0-2 1.1-3.6 2.8-4.6a5.77 5.77 0 0 0-4.6-2.5c-1.94-.2-3.7 1.1-4.7 1.1-1 0-2.46-1.1-4.1-1-2.1 0-4.13 1.3-5.22 3.2-2.2 3.9-.53 9.5 1.57 12.31 1.03 1.38 2.15 2.9 3.72 2.82C8.07 23.88 8.67 23 10.6 23c1.9 0 2.44.93 4.1.9 1.7-.01 2.73-1.41 3.77-2.85A13.34 13.34 0 0 0 20.6 17c-2.1-.9-3.5-2.45-3.5-4.4ZM15.69 3.41C16.57 2.35 17.12.96 17 0c-1.38.03-2.94.86-3.82 1.9-.8.9-1.54 2.33-1.36 3.65 1.41.11 2.92-.67 3.87-2.14Z"
+          transform="translate(2 0)"
+        />
+      </symbol>
+      <symbol id="win-icon" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          d="M1 1h10.3v10.3H1zM12.7 1H23v10.3H12.7zM1 12.7h10.3V23H1zm11.7 0H23V23H12.7z"
+        />
+      </symbol>
+      <symbol id="globe" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" stroke-width="1.7">
+          <circle cx="12" cy="12" r="9.5" />
+          <ellipse cx="12" cy="12" rx="4" ry="9.5" />
+          <path d="M2.5 12h19" />
+        </g>
+      </symbol>
+      <symbol id="github" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          d="M12 .5a11.8 11.8 0 0 0-3.73 23c.6.1.82-.26.82-.58v-2.2c-3.34.72-4.05-1.4-4.05-1.4-.54-1.4-1.33-1.77-1.33-1.77-1.1-.73.08-.72.08-.72 1.2.08 1.84 1.21 1.84 1.21 1.07 1.83 2.8 1.3 3.5.99.11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.32-5.47-5.89 0-1.3.47-2.36 1.23-3.19-.12-.31-.53-1.51.12-3.15 0 0 1-.32 3.3 1.22a11.42 11.42 0 0 1 6 0c2.29-1.54 3.3-1.22 3.3-1.22.65 1.64.24 2.84.12 3.15.77.83 1.23 1.89 1.23 3.19 0 4.58-2.81 5.58-5.49 5.88.44.37.82 1.1.82 2.21v3.28c0 .32.22.69.83.57A11.8 11.8 0 0 0 12 .5Z"
+        />
+      </symbol>
+      <symbol id="cross" viewBox="0 0 24 24">
+        <path
+          d="m6 6 12 12M6 18 18 6"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+        />
+      </symbol>
+      <symbol id="play" viewBox="0 0 24 24">
+        <path d="M7 4.8Q7 3 8.7 4L21 11Q22.5 12 21 13L8.7 20Q7 21 7 19Z" fill="currentColor" />
+      </symbol>
+      <symbol id="down" viewBox="0 0 24 24">
+        <path
+          d="m6 9 6 6 6-6"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </symbol>
+    </svg>
+    <header>
+      <div class="wrap bar">
+        <a class="brand" href="#top"
+          ><img src="assets/sona.svg" alt="" width="44" height="44" />Sona</a
+        >
+        <nav id="nav">
+          <a href="#features" data-t="features">Возможности</a
+          ><a href="#how" data-t="how">Как это работает</a><a href="#faq" data-t="faq">Вопросы</a>
+        </nav>
+        <div class="tools">
+          <label class="locale"
+            ><svg><use href="#globe" /></svg><span id="lang">RU</span
+            ><svg class="down"><use href="#down" /></svg>
+            <select id="language" aria-label="Язык сайта">
+              <option value="ru">Русский</option>
+              <option value="en">English</option>
+              <option value="fr">Français</option>
+              <option value="es">Español</option>
+              <option value="de">Deutsch</option>
+            </select></label
+          >
+          <a class="repo" href="https://github.com/kodzyfox/Sona" aria-label="GitHub"
+            ><svg><use href="#github" /></svg><span>GitHub</span></a
+          >
+          <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Меню">
+            <i></i><i></i>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main>
+      <section class="hero">
+        <div class="intro wrap">
+          <h1><span data-t="headline">Пишите голосом</span><b>.</b></h1>
+          <p data-t="lead">
+            Sona превращает речь в текст прямо в ваших приложениях. Работает на компьютере без
+            интернета и аккаунта.
+          </p>
+          <div class="downloads">
+            <a
+              class="mac"
+              href="https://github.com/kodzyfox/Sona/releases/download/v1.0.0/Sona-1.0.0-macOS-arm64.dmg"
+              ><svg><use href="#apple" /></svg><span data-t="mac">Скачать для macOS</span></a
+            >
+            <a
+              class="windows"
+              href="https://github.com/kodzyfox/Sona/releases/download/v1.0.0/Sona-1.0.0-windows-x86_64.exe"
+              ><svg><use href="#win-icon" /></svg
+              ><span data-t="windows">Скачать для Windows</span></a
+            >
+          </div>
+        </div>
+        <div class="signal" id="signal">
+          <canvas aria-hidden="true"></canvas>
+          <div class="recorder">
+            <button id="reset">
+              <svg><use href="#cross" /></svg>
+            </button>
+            <div id="levels" aria-hidden="true"></div>
+            <time id="clock" aria-hidden="true">00:08</time>
+            <button id="stop"><i></i></button>
+          </div>
+        </div>
+        <button id="watch">
+          <svg><use href="#play" /></svg><span data-t="demo">Смотреть демо</span><small>0:14</small>
+        </button>
+      </section>
+      <section class="wrap section" id="features">
+        <h2 data-t="inside"></h2>
+        <div class="tour">
+          <div id="screens"></div>
+          <button id="preview">
+            <img id="screen" src="media/dictation.png" loading="lazy" alt="" /><span
+              aria-hidden="true"
+              >↗</span
+            >
+          </button>
+        </div>
+      </section>
+      <section id="how" class="section wrap">
+        <h2 data-t="how"></h2>
+        <div class="explain">
+          <ol>
+            <li>
+              <h3 data-t="step1"></h3>
+              <p data-t="info1"></p>
+            </li>
+            <li>
+              <h3 data-t="step2"></h3>
+              <p data-t="info2"></p>
+            </li>
+            <li>
+              <h3 data-t="step3"></h3>
+              <p data-t="info3"></p>
+            </li>
+          </ol>
+          <div class="example">
+            <div class="platform">
+              <button id="mac" aria-pressed="true">macOS</button
+              ><button id="win" aria-pressed="false">Windows</button>
+            </div>
+            <div id="keys"></div>
+            <blockquote id="phrase"></blockquote>
+            <button id="repeat">
+              <svg><use href="#play" /></svg><span data-t="repeat"></span>
+            </button>
+          </div>
+        </div>
+      </section>
+      <section id="faq" class="wrap section">
+        <h2 data-t="faqTitle"></h2>
+        <div id="questions"></div>
+      </section>
+      <section id="get" class="section wrap">
+        <img src="assets/sona.svg" width="72" height="72" alt="" />
+        <h2 data-t="get"></h2>
+        <p data-t="builds"></p>
+        <div id="more"></div>
+        <a class="more" href="https://github.com/kodzyfox/Sona/releases"
+          ><span data-t="releases"></span> ↗</a
+        >
+      </section>
+    </main>
+    <footer class="wrap">
+      <span>Sona by <a href="https://github.com/kodzyfox">Kodzy</a></span
+      ><a href="https://github.com/kodzyfox/Sona">GitHub</a
+      ><a href="https://github.com/kodzyfox/Sona/blob/main/LICENSE">GPL-3.0</a
+      ><a href="https://github.com/kodzyfox/Sona/issues" data-t="issues"></a>
+    </footer>
+    <dialog id="viewer">
+      <button id="close">
+        <svg><use href="#cross" /></svg></button
+      ><video controls playsinline preload="none" src="media/sona-promo.mp4"></video
+      ><img alt="" hidden />
+    </dialog>
+  </body>
+</html>

@@ -1,6 +1,6 @@
 # Sona 1.0.0
 
-[Скачать для macOS · Apple Silicon (.dmg)](https://github.com/kodzyfox/Sona/releases/download/v1.0.0/Sona-1.0.0-macOS-arm64.dmg) · [Все релизы](https://github.com/kodzyfox/Sona/releases)
+[Сайт Sona](https://kodzyfox.github.io/Sona/) · [Скачать для Windows x64 (.exe)](https://github.com/kodzyfox/Sona/releases/download/v1.0.0/Sona-1.0.0-windows-x86_64.exe) · [Скачать для macOS · Apple Silicon (.dmg)](https://github.com/kodzyfox/Sona/releases/download/v1.0.0/Sona-1.0.0-macOS-arm64.dmg) · [Все релизы](https://github.com/kodzyfox/Sona/releases)
 
 Локальная диктовка для macOS, Windows и Linux. Интерфейс написан на Svelte 5 и TypeScript, системная часть на Rust и Tauri 2. Для распознавания используется [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR). Диктовка работает без сети и аккаунта. Интернет нужен для загрузки языковых пакетов, проверки и установки обновлений.
 
