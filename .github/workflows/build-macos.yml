@@ -23,6 +23,7 @@ jobs:
       - run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml
       - run: npm run package -- --bundles app,dmg
       - run: node scripts/check-macos.mjs
+      - run: sh scripts/test-macos.sh
       - uses: actions/upload-artifact@v4
         with:
           name: Sona-macOS-arm64
