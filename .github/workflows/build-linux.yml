@@ -25,9 +25,11 @@ jobs:
       - run: npm ci
       - run: npm run models
       - run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml
-      - run: npm run package -- --bundles deb
+      - run: npm run package -- --bundles deb,appimage
       - uses: actions/upload-artifact@v4
         with:
           name: Sona-Linux-x64
-          path: src-tauri/target/release/bundle/deb/*.deb
+          path: |
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/appimage/*.AppImage
           if-no-files-found: error
