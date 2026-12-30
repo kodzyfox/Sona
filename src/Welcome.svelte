@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tr } from './locale.svelte';
+
   import { onMount, type Snippet } from 'svelte';
   import { record, type Prefs, type Live } from './data';
   import { Check, ArrowRight, ShieldCheck } from '@lucide/svelte';
@@ -11,6 +13,7 @@
     saving,
     finish,
     mic,
+    interfaceLanguage,
     language,
     hotkey,
     permissions,
@@ -22,6 +25,7 @@
     saving: boolean;
     finish: () => Promise<void>;
     mic: Snippet;
+    interfaceLanguage: Snippet;
     language: Snippet;
     hotkey: Snippet;
     permissions: Snippet;
@@ -32,7 +36,11 @@
     error = $state(''),
     trying = $state(false);
   let ready = $derived(!active && live.phase === 'idle');
-  const titles = ['Настроим Sona', 'Проверь свой голос', 'Диктуй в любом окне'];
+  const titles = $derived([
+    tr('Настроим Sona'),
+    tr('Проверь свой голос'),
+    tr('Диктуй в любом окне'),
+  ]);
   onMount(() => {
     modal.showModal();
   });
@@ -41,7 +49,7 @@
     try {
       await finish();
     } catch (e) {
-      error = String(e);
+      error = tr(String(e));
     }
   }
   async function test() {
@@ -51,7 +59,7 @@
     try {
       await record('trial');
     } catch (e) {
-      error = String(e);
+      error = tr(String(e));
     }
   }
   function escape(e: Event) {
@@ -65,34 +73,39 @@
 <dialog class="welcome" bind:this={modal} aria-labelledby="welcome-title" oncancel={escape}>
   <div class="steps">
     <img alt="" src={logo} width="44" height="44" />
-    <span>Шаг {step + 1} из 3</span>
+    <span>{tr('Шаг')} {step + 1} {tr('из 3')}</span>
     {#each [0, 1, 2] as mark}<i class={{ marked: step >= mark }}></i>{/each}
   </div>
   <h1 id="welcome-title">{titles[step]}</h1>
   {#if step === 0}
-    <p>Выбери микрофон и язык. Их можно поменять прямо в окне диктовки.</p>
-    <div class="option"><strong>Микрофон</strong>{@render mic()}</div>
-    <div class="option"><strong>Язык речи</strong>{@render language()}</div>
-    <p class="privacy"><ShieldCheck size={16} />Речь обрабатывается на устройстве.</p>
+    {@render interfaceLanguage()}
+    <p>{tr('Выбери микрофон и язык. Их можно поменять прямо в окне диктовки.')}</p>
+    <div class="option"><strong>{tr('Микрофон')}</strong>{@render mic()}</div>
+    <div class="option"><strong>{tr('Язык речи')}</strong>{@render language()}</div>
+    <p class="privacy"><ShieldCheck size={16} />{tr('Речь обрабатывается на устройстве.')}</p>
   {:else if step === 1}
     <p>
-      Нажми на микрофон и скажи пару слов. Заверши запись квадратной кнопкой. Проба длится до 20
-      секунд и не попадёт в историю.
+      {tr(
+        'Нажми на микрофон и скажи пару слов. Заверши запись квадратной кнопкой. Проба длится до 20 секунд и не попадёт в историю.',
+      )}
     </p>
     <div class="demo">
       {#if ready || (live.trial && active)}
         <Pill preview live={{ ...live, glow: prefs.glow }} start={test} />
-      {:else if live.phase === 'failed'}<span>{live.note}</span>
-      {:else}{live.phase === 'loading' ? 'Загрузка модели…' : 'Заверши текущую диктовку.'}{/if}
+      {:else if live.phase === 'failed'}<span>{tr(live.note)}</span>
+      {:else}{live.phase === 'loading'
+          ? tr('Загрузка модели…')
+          : tr('Заверши текущую диктовку.')}{/if}
     </div>
     {#if trying && live.trial}<p role="status" class="trial-output">
-        {live.text || live.note || (active ? 'Слушаю…' : 'Попробуй ещё раз.')}
+        {live.text || tr(live.note) || (active ? tr('Слушаю…') : tr('Попробуй ещё раз.'))}
       </p>{/if}
   {:else}
     <p>
-      Поставь курсор в поле ввода и {prefs.hold || prefs.shortcut === 'Fn'
-        ? 'удерживай выбранные клавиши во время диктовки.'
-        : 'нажми сочетание, чтобы начать запись. Повторное нажатие её завершит.'}
+      {tr('Поставь курсор в поле ввода и')}
+      {prefs.hold || prefs.shortcut === 'Fn'
+        ? tr('удерживай выбранные клавиши во время диктовки.')
+        : tr('нажми сочетание, чтобы начать запись. Повторное нажатие её завершит.')}
     </p>
     {@render hotkey()}
     {#if needsAccess}
@@ -100,25 +113,28 @@
     {:else}
       <p class="privacy">
         {prefs.paste
-          ? 'После остановки диктовки текст появится в активном поле. Если вставка недоступна, Sona скопирует текст.'
-          : 'Результат можно будет вставить из буфера обмена.'}
+          ? tr(
+              'После остановки диктовки текст появится в активном поле. Если вставка недоступна, Sona скопирует текст.',
+            )
+          : tr('Результат можно будет вставить из буфера обмена.')}
       </p>
     {/if}
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   <div class="dialog-actions">
     {#if step < 2}<button class="plain" disabled={saving || active} onclick={close}
-        >Пропустить</button
+        >{tr('Пропустить')}</button
       >{/if}
     {#if step > 0}<button class="secondary" disabled={saving || active} onclick={() => step--}
-        >Назад</button
+        >{tr('Назад')}</button
       >{/if}
     <button
       class="primary"
       disabled={saving || active}
       onclick={() => (step < 2 ? step++ : close())}
     >
-      {#if step === 2}Готово <Check size={16} />{:else}Далее <ArrowRight size={15} />{/if}
+      {#if step === 2}{tr('Готово')} <Check size={16} />{:else}{tr('Далее')}
+        <ArrowRight size={15} />{/if}
     </button>
   </div>
 </dialog>

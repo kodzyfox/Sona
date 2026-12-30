@@ -922,9 +922,6 @@ footer {
   margin-top: 22px;
   font-size: 12.5px;
 }
-footer span:last-child {
-  white-space: nowrap;
-}
 dialog {
   background: var(--panel);
   color: var(--text);

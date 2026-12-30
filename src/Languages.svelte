@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tr, ui } from './locale.svelte';
+
   import { Channel, invoke } from '@tauri-apps/api/core';
   import { Check, Star, Download, Trash2, Search, X, Globe2 } from '@lucide/svelte';
   import {
@@ -45,11 +47,14 @@
       matches(c, q),
     ),
   );
-  const size = (n: number) => (n / 1e6).toLocaleString('ru', { maximumFractionDigits: 1 }) + ' МБ';
+  const size = (n: number) =>
+    (n / 1e6).toLocaleString(ui.language, { maximumFractionDigits: 1 }) + tr(' МБ');
   const total = $derived(Object.values(installed).reduce((a, b) => a + b, 0));
-  const list = packs
-    .map((p) => ({ ...p, name: title(p.id, p.codes) }))
-    .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  const list = $derived(
+    packs
+      .map((p) => ({ ...p, name: title(p.id, p.codes) }))
+      .sort((a, b) => a.name.localeCompare(b.name, ui.language)),
+  );
   const filtered = $derived(
     list.filter(
       (p) =>
@@ -82,7 +87,7 @@
     try {
       await save(diff);
     } catch (e) {
-      error = String(e);
+      error = tr(String(e));
     }
   }
   function toggle(key: 'favorites' | 'autoLanguages' | 'mixedLanguages', code: string) {
@@ -93,11 +98,11 @@
       next.push(code);
     }
     if (key === 'mixedLanguages' && next.length < 2) {
-      error = 'Для смены после паузы нужны два языка. Сначала добавь ещё один.';
+      error = tr('Для смены после паузы нужны два языка. Сначала добавь ещё один.');
       return;
     }
     if (key === 'autoLanguages' && !next.length) {
-      error = 'Оставь хотя бы один язык для автоопределения.';
+      error = tr('Оставь хотя бы один язык для автоопределения.');
       return;
     }
     void change({ [key]: next });
@@ -120,10 +125,10 @@
       installed = await invoke<Installed>('install_pack', { id, progress });
       added = installedCodes(installed).filter((c) => !before.includes(c));
       show(0);
-      message = 'Пакет установлен. Нажми на язык, чтобы диктовать на нём.';
+      message = tr('Пакет установлен. Нажми на язык, чтобы диктовать на нём.');
     } catch (e) {
-      if (!canceling) error = String(e);
-      else message = 'Загрузка отменена.';
+      if (!canceling) error = tr(String(e));
+      else message = tr('Загрузка отменена.');
     } finally {
       busy = '';
       canceling = false;
@@ -134,7 +139,7 @@
     try {
       await invoke('cancel_pack');
     } catch (e) {
-      error = String(e);
+      error = tr(String(e));
       canceling = false;
     }
   }
@@ -148,9 +153,9 @@
       installed = s.installed;
       prefs = s.prefs;
       confirm = '';
-      message = 'Пакет удалён. История и словарь сохранены.';
+      message = tr('Пакет удалён. История и словарь сохранены.');
     } catch (e) {
-      error = String(e);
+      error = tr(String(e));
     } finally {
       removing = false;
     }
@@ -166,21 +171,26 @@
   }}
 >
   <div class="line">
-    <h2 id="languages-heading">Языки диктовки</h2>
-    <button class="icon" aria-label="Закрыть" disabled={removing} onclick={() => dialog.close()}
-      ><X size={17} /></button
+    <h2 id="languages-heading">{tr('Языки диктовки')}</h2>
+    <button
+      class="icon"
+      aria-label={tr('Закрыть')}
+      disabled={removing}
+      onclick={() => dialog.close()}><X size={17} /></button
     >
   </div>
   <div class="tools">
     <div class="tabs">
-      <button aria-pressed={tab === 0} onclick={() => show(0)}>Мои языки · {codes.length}</button>
-      <button aria-pressed={tab === 1} onclick={() => show(1)}>Каталог</button>
+      <button aria-pressed={tab === 0} onclick={() => show(0)}
+        >{tr('Мои языки ·')} {codes.length}</button
+      >
+      <button aria-pressed={tab === 1} onclick={() => show(1)}>{tr('Каталог')}</button>
     </div>
     <div class="find">
       <Search size={15} /><input
         bind:this={input}
-        aria-label="Поиск языка"
-        placeholder="Поиск языка"
+        aria-label={tr('Поиск языка')}
+        placeholder={tr('Поиск языка')}
         type="search"
         bind:value={search}
       />
@@ -189,12 +199,16 @@
   {#if busy}
     <div class="loading" role="status">
       <span
-        >{canceling ? 'Отмена…' : percent >= 98 ? 'Проверка…' : 'Загрузка · ' + percent + '%'}</span
+        >{canceling
+          ? tr('Отмена…')
+          : percent >= 98
+            ? tr('Проверка…')
+            : tr('Загрузка · ') + percent + '%'}</span
       >
       <progress max="100" value={percent}></progress><button
         class="link"
         disabled={canceling}
-        onclick={cancel}>Отменить</button
+        onclick={cancel}>{tr('Отменить')}</button
       >
     </div>
   {/if}
@@ -206,18 +220,21 @@
     </p>{/if}
   {#if tab === 0}
     <p class="hint">
-      Звезда поднимает язык в меню. «Авто» выбирает язык один раз, «После паузы» определяет его
-      заново между фразами.
+      {tr(
+        'Звезда поднимает язык в меню. «Авто» выбирает язык один раз, «После паузы» определяет его заново между фразами.',
+      )}
     </p>
-    <div class="columns head"><span>Язык</span><span>Авто</span><span>После паузы</span></div>
+    <div class="columns head">
+      <span>{tr('Язык')}</span><span>{tr('Авто')}</span><span>{tr('После паузы')}</span>
+    </div>
     <div class="scroll">
       {#each shown as code (code)}
         <div class="columns row">
           <div class="name">
             <button
               class="icon favorite"
-              title="Избранное"
-              aria-label={'Избранное · ' + languages[code]}
+              title={tr('Избранное')}
+              aria-label={tr('Избранное · ') + languages[code]}
               aria-pressed={prefs.favorites.includes(code)}
               disabled={disabled || removing}
               onclick={() => toggle('favorites', code)}
@@ -238,7 +255,7 @@
             <button
               role="checkbox"
               class="box"
-              aria-label={(key === 'autoLanguages' ? 'Авто' : 'После паузы') +
+              aria-label={(key === 'autoLanguages' ? tr('Авто') : tr('После паузы')) +
                 ' · ' +
                 languages[code]}
               aria-checked={(key === 'autoLanguages' ? auto : prefs.mixedLanguages).includes(code)}
@@ -251,11 +268,12 @@
           {/each}
         </div>
       {:else}<p class="none">
-          Язык не установлен. <button
+          {tr('Язык не установлен.')}
+          <button
             class="link"
             onclick={() => {
               tab = 1;
-            }}>Найти в каталоге</button
+            }}>{tr('Найти в каталоге')}</button
           >
         </p>{/each}
     </div>
@@ -263,20 +281,20 @@
       <button
         class="link"
         disabled={disabled || !prefs.autoLanguages.length}
-        onclick={() => change({ autoLanguages: [] })}>Все языки в «Авто»</button
+        onclick={() => change({ autoLanguages: [] })}>{tr('Все языки в «Авто»')}</button
       >
       <button class="secondary" {disabled} onclick={() => change({ language: 'auto' })}
-        >{#if prefs.language === 'auto'}<Check size={15} />{/if}Авто</button
+        >{#if prefs.language === 'auto'}<Check size={15} />{/if}{tr('Авто')}</button
       >
       <button class="secondary" {disabled} onclick={() => change({ language: 'mixed' })}
-        >{#if prefs.language === 'mixed'}<Check size={15} />{/if}После паузы</button
+        >{#if prefs.language === 'mixed'}<Check size={15} />{/if}{tr('После паузы')}</button
       >
     </div>
   {:else}
     <div class="scroll">
       {#each groups as group, i}
         {#if group.length}
-          <h3>{i ? 'Доступны для загрузки' : 'На устройстве'} · {group.length}</h3>
+          <h3>{i ? tr('Доступны для загрузки') : tr('На устройстве')} · {group.length}</h3>
           {#each group as pack (pack.id)}
             <div class="pack row">
               <div class="desc">
@@ -285,7 +303,7 @@
                     >{details(pack.id, pack.codes)}</small
                   >{/if}
               </div>
-              {#if pack.id === base}<small>Встроен</small><span class="base"
+              {#if pack.id === base}<small>{tr('Встроен')}</small><span class="base"
                   ><Check size={16} /></span
                 >
               {:else}
@@ -294,8 +312,8 @@
                   <button
                     class="icon danger"
                     disabled={disabled || !!busy || removing}
-                    aria-label={'Удалить · ' + pack.name}
-                    title="Удалить пакет"
+                    aria-label={tr('Удалить · ') + pack.name}
+                    title={tr('Удалить пакет')}
                     onclick={() => {
                       confirm = pack.id;
                       error = '';
@@ -306,8 +324,8 @@
                   <button
                     class="icon install"
                     disabled={!!busy || removing}
-                    aria-label={'Скачать · ' + pack.name}
-                    title="Скачать пакет"
+                    aria-label={tr('Скачать · ') + pack.name}
+                    title={tr('Скачать пакет')}
                     onclick={() => download(pack.id)}><Download size={17} /></button
                   >
                 {/if}{/if}
@@ -315,27 +333,30 @@
             {#if confirm === pack.id}
               <div class="confirm">
                 <p>
-                  Удалить весь пакет? Если выбранный язык станет недоступен, Sona переключится на
-                  русский.
+                  {tr(
+                    'Удалить весь пакет? Если выбранный язык станет недоступен, Sona переключится на русский.',
+                  )}
                 </p>
                 <button class="secondary" disabled={removing} onclick={() => (confirm = '')}
-                  >Отмена</button
+                  >{tr('Отмена')}</button
                 >
                 <button
                   class="primary delete"
                   disabled={disabled || removing}
-                  onclick={() => remove(pack.id)}>Удалить пакет</button
+                  onclick={() => remove(pack.id)}>{tr('Удалить пакет')}</button
                 >
               </div>
             {/if}
           {/each}
         {/if}
       {/each}
-      {#if !filtered.length}<p class="none">Язык не найден. Попробуй другое название.</p>{/if}
+      {#if !filtered.length}<p class="none">
+          {tr('Язык не найден. Попробуй другое название.')}
+        </p>{/if}
     </div>
     <div class="footer">
-      <Globe2 size={15} /><small>Пакеты с Hugging Face · Диктовка офлайн</small><small class="space"
-        >Загружено {size(total)}</small
+      <Globe2 size={15} /><small>{tr('Пакеты с Hugging Face · Диктовка офлайн')}</small><small
+        class="space">{tr('Загружено')} {size(total)}</small
       >
     </div>
   {/if}

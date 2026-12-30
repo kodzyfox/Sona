@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tr } from './locale.svelte';
+
   import { onDestroy } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { Keyboard, X } from '@lucide/svelte';
@@ -33,7 +35,7 @@
       value,
       name: shortcutName(value, mac),
     })),
-    { value: 'custom', name: 'Своё сочетание…' },
+    { value: 'custom', name: tr('Своё сочетание…') },
   ]);
   function end() {
     if (capturing) void invoke('shortcut_capture', { editing: false });
@@ -53,7 +55,7 @@
       } else await save({ shortcut: value });
     } catch (e) {
       end();
-      failed = String(e);
+      failed = tr(String(e));
     }
   }
   function capture(e: KeyboardEvent) {
@@ -86,7 +88,7 @@
         !(e.ctrlKey || e.altKey || e.metaKey))
     ) {
       draft = '';
-      error = 'Нажми клавишу с Ctrl, Alt или системной клавишей либо выбери F1–F19.';
+      error = tr('Нажми клавишу с Ctrl, Alt или системной клавишей либо выбери F1–F19.');
       return;
     }
     draft = [
@@ -105,7 +107,7 @@
       await save({ shortcut: draft });
       editor.close();
     } catch (e) {
-      error = String(e);
+      error = tr(String(e));
     }
   }
 </script>
@@ -113,34 +115,43 @@
 <svelte:window onkeydown={capture} />
 <div class="option">
   <div>
-    <strong>Сочетание клавиш</strong>
+    <strong>{tr('Сочетание клавиш')}</strong>
     {#if prefs.shortcut === 'Fn'}<small>
-        {access
-          ? 'Удерживай Fn для записи. Короткое нажатие пропускается.'
-          : backup
-            ? 'Для записи в других приложениях удерживай Ctrl + Shift + Пробел.'
-            : 'Для Fn в фоне проверь доступ ниже или выбери другое сочетание.'}</small
+        {tr('Удерживай Fn для записи. Короткое нажатие пропускается.')}
+        {#if !access}{backup
+            ? tr(
+                'Если Fn недоступна в других приложениях, резервное сочетание — Ctrl + Shift + Пробел.',
+              )
+            : tr('Для Fn в фоне проверь доступ ниже или выбери другое сочетание.')}{/if}</small
       >{/if}
-    {#if shortcutError || failed}<small role="alert" class="error">{failed || shortcutError}</small
+    {#if shortcutError || failed}<small role="alert" class="error"
+        >{failed || tr(shortcutError)}</small
       >{/if}
   </div>
-  <Picker label="Сочетание клавиш" value={prefs.shortcut} {disabled} {options} choose={select} />
+  <Picker
+    label={tr('Сочетание клавиш')}
+    value={prefs.shortcut}
+    {disabled}
+    {options}
+    choose={select}
+  />
 </div>
 <dialog bind:this={editor} aria-labelledby={titleId} onclose={end}>
   <div class="line">
-    <h2 id={titleId}>Своё сочетание</h2>
-    <button class="icon" aria-label="Закрыть" onclick={() => editor.close()}><X size={17} /></button
+    <h2 id={titleId}>{tr('Своё сочетание')}</h2>
+    <button class="icon" aria-label={tr('Закрыть')} onclick={() => editor.close()}
+      ><X size={17} /></button
     >
   </div>
-  <p>Нажми сочетание на клавиатуре. Чтобы отменить, нажми Esc.</p>
+  <p>{tr('Нажми сочетание на клавиатуре. Чтобы отменить, нажми Esc.')}</p>
   <div class="capture" tabindex="-1" aria-live="polite">
     {#if draft}{#each draft.split('+') as key}<kbd>{shortcutName(key, mac)}</kbd>{/each}
-    {:else}<Keyboard size={22} />Жду нажатия…{/if}
+    {:else}<Keyboard size={22} />{tr('Жду нажатия…')}{/if}
   </div>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   <div class="dialog-actions">
-    <button class="secondary" onclick={() => editor.close()}>Отмена</button>
-    <button class="primary" disabled={!draft || disabled} onclick={apply}>Сохранить</button>
+    <button class="secondary" onclick={() => editor.close()}>{tr('Отмена')}</button>
+    <button class="primary" disabled={!draft || disabled} onclick={apply}>{tr('Сохранить')}</button>
   </div>
 </dialog>
 

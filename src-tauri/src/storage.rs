@@ -38,7 +38,12 @@ impl Default for Preferences {
             auto_languages: vec![],
             mixed_languages: vec!["ru".into(), "en".into()],
             hold: true,
-            shortcut: "Ctrl+Shift+Space".into(),
+            shortcut: if cfg!(target_os = "macos") {
+                "Fn"
+            } else {
+                "Ctrl+Shift+Space"
+            }
+            .into(),
             history: true,
             paste: true,
             clean_text: true,
@@ -295,4 +300,22 @@ fn palette_survives_reopen_without_changing_other_preferences() {
     let restored = Store::initialize(store.0).unwrap().load().unwrap();
     assert_eq!(restored.palette, "mint");
     assert!(!restored.glow);
+}
+
+#[test]
+fn platform_shortcut_default_preserves_saved_preferences() {
+    let fresh: Preferences = serde_json::from_str("{}").unwrap();
+    assert_eq!(
+        fresh.shortcut,
+        if cfg!(target_os = "macos") {
+            "Fn"
+        } else {
+            "Ctrl+Shift+Space"
+        }
+    );
+    assert!(fresh.hold);
+    let saved: Preferences =
+        serde_json::from_str(r#"{"shortcut":"Ctrl+Shift+Space","hold":false}"#).unwrap();
+    assert_eq!(saved.shortcut, "Ctrl+Shift+Space");
+    assert!(!saved.hold);
 }

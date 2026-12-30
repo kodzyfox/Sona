@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tr, ui } from './locale.svelte';
+
   import { onMount } from 'svelte';
   import type { Entry } from './data';
   import Picker from './Picker.svelte';
@@ -6,16 +8,18 @@
   let days = $state(7),
     today = $state(new Date());
   let speed = $state(Number(localStorage.getItem('sona.typingSpeed')) || 40);
-  const dateLabel = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' });
-  const weekday = new Intl.DateTimeFormat('ru-RU', { weekday: 'short' });
-  const num = new Intl.NumberFormat('ru-RU');
+  const dateLabel = $derived(
+    new Intl.DateTimeFormat(ui.language, { day: 'numeric', month: 'short' }),
+  );
+  const weekday = $derived(new Intl.DateTimeFormat(ui.language, { weekday: 'short' }));
+  const num = $derived(new Intl.NumberFormat(ui.language));
   const dateKey = (date: Date) => date.toDateString();
   function clock(seconds: number) {
     const total = Math.round(seconds);
     if (total >= 3600)
-      return Math.floor(total / 3600) + ' ч ' + Math.floor((total % 3600) / 60) + ' мин';
-    if (total >= 60) return Math.floor(total / 60) + ' мин ' + (total % 60) + ' с';
-    return total + ' с';
+      return Math.floor(total / 3600) + tr(' ч ') + Math.floor((total % 3600) / 60) + tr(' мин');
+    if (total >= 60) return Math.floor(total / 60) + tr(' мин ') + (total % 60) + tr(' с');
+    return total + tr(' с');
   }
   onMount(() => {
     const timer = setInterval(() => {
@@ -58,36 +62,36 @@
   <strong>{dateLabel.format(data[0].date)} – {dateLabel.format(today)}</strong>
   <div>
     {#each [7, 30] as n}<button aria-pressed={days === n} onclick={() => (days = n)}
-        >{n} дней</button
+        >{n} {tr('дней')}</button
       >{/each}
   </div>
 </div>
 <dl>
   <div>
-    <dt>Слов</dt>
+    <dt>{tr('Слов')}</dt>
     <dd>{num.format(total.words)}</dd>
   </div>
   <div>
-    <dt>Записей</dt>
+    <dt>{tr('Записей')}</dt>
     <dd>{total.count}</dd>
   </div>
   <div>
-    <dt>Длительность</dt>
+    <dt>{tr('Длительность')}</dt>
     <dd>{clock(total.seconds)}</dd>
   </div>
   <div>
-    <dt>Экономия времени</dt>
+    <dt>{tr('Экономия времени')}</dt>
     <dd>{saved > 0 ? '≈ ' : ''}{clock(saved)}</dd>
   </div>
 </dl>
-<h2>Слов по дням</h2>
+<h2>{tr('Слов по дням')}</h2>
 {#if total.count}
   <div class={['chart', { month: days === 30 }]}>
     {#each data as point, i}
       <div
         class="day-column"
         title={dateLabel.format(point.date) + ' · ' + num.format(point.words)}
-        aria-label={dateLabel.format(point.date) + ', слов ' + point.words}
+        aria-label={dateLabel.format(point.date) + tr(', слов ') + point.words}
         role="img"
       >
         <div
@@ -108,22 +112,22 @@
   </div>
 {:else}
   <div class="empty">
-    <strong>За этот период записей нет</strong>
+    <strong>{tr('За этот период записей нет')}</strong>
     <p>
       {enabled
-        ? 'Здесь появятся данные после первой сохранённой диктовки.'
-        : 'Включи историю в настройках, чтобы учитывать новые диктовки.'}
+        ? tr('Здесь появятся данные после первой сохранённой диктовки.')
+        : tr('Включи историю в настройках, чтобы учитывать новые диктовки.')}
     </p>
   </div>
 {/if}
 <div class="option">
-  <strong>Скорость печати</strong>
+  <strong>{tr('Скорость печати')}</strong>
   <Picker
-    label="Скорость печати"
+    label={tr('Скорость печати')}
     value={String(speed)}
     options={[20, 30, 40, 50, 60, 70, 80, 90, 100].map((s) => ({
       value: String(s),
-      name: s + ' слов/мин',
+      name: s + tr(' слов/мин'),
     }))}
     choose={async (s) => {
       speed = Number(s);
@@ -132,8 +136,9 @@
   />
 </div>
 <p class="note">
-  Учитываются тексты из истории, включая файлы. Из времени набора вычитается длительность записей.
-  Редактирование и проверка текста в оценку не входят.
+  {tr(
+    'Учитываются тексты из истории, включая файлы. Из времени набора вычитается длительность записей. Редактирование и проверка текста в оценку не входят.',
+  )}
 </p>
 
 <style>

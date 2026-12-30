@@ -84,6 +84,16 @@
           "wl-clipboard"
         ]
       }
+    },
+    "copyright": "by Kodzy"
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhFMUY3MDI2QTU4NjU0MUYKUldRZlZJYWxKbkFmamxrUk8rekxaYmVKU3cwQW5JZXpIYUlnbU9XUmJhVjc4TjVhTUZEU3g4Ky8K",
+      "requireSignedVersion": true,
+      "endpoints": [
+        "https://github.com/kodzyfox/Sona/releases/latest/download/latest.json"
+      ]
     }
   }
 }

@@ -4,6 +4,7 @@ mod platform;
 mod shortcut;
 mod status;
 mod storage;
+mod updates;
 
 use crossbeam_channel::{Receiver, Sender, bounded, select_biased};
 use serde::Serialize;
@@ -42,6 +43,7 @@ struct Live {
     serial: u64,
 }
 struct Control {
+    updating: bool,
     editing_shortcut: bool,
     live: Live,
     stop: Option<Sender<bool>>,
@@ -59,6 +61,27 @@ struct Job {
     serial: u64,
 }
 struct Probe(std::sync::atomic::AtomicU8);
+
+fn dock_matches(visible: bool) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn sona_dock_visible() -> bool;
+        }
+        for _ in 0..50 {
+            if unsafe { sona_dock_visible() } == visible {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = visible;
+        true
+    }
+}
 
 #[tauri::command]
 fn ui_ready(app: AppHandle, window: tauri::WebviewWindow, component: String) {
@@ -91,6 +114,7 @@ fn ui_ready(app: AppHandle, window: tauri::WebviewWindow, component: String) {
             let state = app.state::<AppState>();
             let serial = state.control.lock().unwrap().live.serial;
             if window.is_visible().unwrap()
+                || !dock_matches(false)
                 || app.tray_by_id("sona").is_none()
                 || dispatch(&app, "import", Some(vec![0; BYTES_PER_SECOND])).is_err()
             {
@@ -107,9 +131,9 @@ fn ui_ready(app: AppHandle, window: tauri::WebviewWindow, component: String) {
                 {
                     drop(c);
                     show_main(&app);
-                    if window.is_visible().unwrap() {
+                    if window.is_visible().unwrap() && dock_matches(true) {
                         println!(
-                            "Background self-test passed: close, tray, offline recognition, reopen."
+                            "Background self-test passed: close, dock, tray, offline recognition, reopen."
                         );
                         app.exit(0);
                         return;
@@ -201,7 +225,7 @@ async fn install_pack(
     let cancel = Arc::new(AtomicBool::new(false));
     {
         let mut current = state.download.lock().unwrap();
-        if current.is_some() {
+        if current.is_some() || state.control.lock().unwrap().updating {
             return Err("Дождись завершения текущей загрузки.".into());
         }
         *current = Some(cancel.clone());
@@ -372,9 +396,12 @@ fn open_access() -> Result<(), String> {
 
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
+        #[cfg(target_os = "macos")]
+        let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+        let _ = app.emit_to("main", "main-opened", ());
     }
 }
 
@@ -432,6 +459,9 @@ fn dispatch(app: &AppHandle, cmd: &str, file: Option<Vec<u8>>) -> Result<(), Str
     let store = state.store.lock().unwrap();
     let mut prefs = store.load()?;
     let mut c = state.control.lock().unwrap();
+    if c.updating {
+        return Err("Устанавливается обновление.".into());
+    }
     if cmd == "press" && c.editing_shortcut {
         return Ok(());
     }
@@ -886,6 +916,8 @@ fn main() {
         }));
     }
     builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Pending::default())
         .plugin(tauri_plugin_autostart::init(
             Default::default(),
             Some(vec!["--hidden"]),
@@ -938,6 +970,7 @@ fn main() {
                 download: Mutex::new(None),
                 store: Mutex::new(store),
                 control: Mutex::new(Control {
+                    updating: false,
                     editing_shortcut: false,
                     live: Live {
                         phase: "loading",
@@ -958,6 +991,9 @@ fn main() {
                 && let Some(w) = app.get_webview_window("main")
             {
                 w.hide()?;
+                #[cfg(target_os = "macos")]
+                app.handle()
+                    .set_activation_policy(tauri::ActivationPolicy::Accessory)?;
             }
             if probe {
                 show_overlay(app.handle());
@@ -983,6 +1019,12 @@ fn main() {
                     }
                 }
                 let _ = w.hide();
+                #[cfg(target_os = "macos")]
+                if w.label() == "main" && !w.is_visible().unwrap_or(true) {
+                    let _ = w
+                        .app_handle()
+                        .set_activation_policy(tauri::ActivationPolicy::Accessory);
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -995,6 +1037,9 @@ fn main() {
             import_audio,
             save_preferences,
             shortcut_capture,
+            status::set_ui_language,
+            updates::check_update,
+            updates::install_update,
             set_autostart,
             history,
             audio::microphones,
@@ -1047,6 +1092,7 @@ fn remove_shared_pack_keeps_data_and_resets_only_missing_languages() {
         download: Mutex::new(None),
         queue: bounded(1).0,
         control: Mutex::new(Control {
+            updating: false,
             editing_shortcut: false,
             live: Live::default(),
             stop: Some(bounded(1).0),

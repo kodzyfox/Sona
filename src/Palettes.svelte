@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tr } from './locale.svelte';
+
   import { Check, ChevronRight, Sun, Moon, X } from '@lucide/svelte';
   import { initial, type Prefs } from './data';
   import { palettes, paletteFor, type Palette } from './palettes';
@@ -35,7 +37,7 @@
       if (choice !== theme.id) await save({ palette: choice });
       dialog.close();
     } catch (e) {
-      error = String(e);
+      error = tr(String(e));
     } finally {
       pending = false;
     }
@@ -50,12 +52,12 @@
   </span>
 {/snippet}
 <div class="option">
-  <strong>Цветовая палитра</strong>
+  <strong>{tr('Цветовая палитра')}</strong>
   <button
     class="secondary"
     {disabled}
     aria-haspopup="dialog"
-    aria-label={'Цветовая палитра, ' + theme.name}
+    aria-label={tr('Цветовая палитра, ') + theme.name}
     onclick={open}
   >
     {@render swatch(theme)}
@@ -77,9 +79,12 @@
   }}
 >
   <div class="line">
-    <h2 id="palette-title">Цветовая палитра</h2>
-    <button class="icon" aria-label="Закрыть" disabled={pending} onclick={() => dialog.close()}
-      ><X size={18} /></button
+    <h2 id="palette-title">{tr('Цветовая палитра')}</h2>
+    <button
+      class="icon"
+      aria-label={tr('Закрыть')}
+      disabled={pending}
+      onclick={() => dialog.close()}><X size={18} /></button
     >
   </div>
   <div class={['stage', { light }]}>
@@ -88,16 +93,16 @@
     </div>
     <button
       class="icon"
-      aria-label="Светлый фон предпросмотра"
+      aria-label={tr('Светлый фон предпросмотра')}
       aria-pressed={light}
-      title={light ? 'Посмотреть на тёмном фоне' : 'Посмотреть на светлом фоне'}
+      title={light ? tr('Посмотреть на тёмном фоне') : tr('Посмотреть на светлом фоне')}
       onclick={() => (light = !light)}
     >
       {#if light}<Moon size={16} />{:else}<Sun size={16} />{/if}
     </button>
   </div>
   <fieldset disabled={pending}>
-    <legend class="sr-only">Палитра приложения</legend>
+    <legend class="sr-only">{tr('Палитра приложения')}</legend>
     {#each palettes as p}
       <label class={{ selected: choice === p.id }}>
         <input type="radio" name="palette" value={p.id} bind:group={choice} />
@@ -109,8 +114,11 @@
   </fieldset>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   <div class="dialog-actions">
-    <button class="secondary" disabled={pending} onclick={() => dialog.close()}>Отмена</button>
-    <button class="primary" disabled={disabled || pending} onclick={apply}>Применить</button>
+    <button class="secondary" disabled={pending} onclick={() => dialog.close()}
+      >{tr('Отмена')}</button
+    >
+    <button class="primary" disabled={disabled || pending} onclick={apply}>{tr('Применить')}</button
+    >
   </div>
 </dialog>
 

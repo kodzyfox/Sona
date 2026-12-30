@@ -1,7 +1,10 @@
+import { tr } from './locale.svelte';
 export const palettes = [
   {
     id: 'coral',
-    name: 'Графит и коралл',
+    get name() {
+      return tr('Графит и коралл');
+    },
     canvas: '#101114',
     panel: '#1D1E24',
     accent: '#FF805C',
@@ -9,7 +12,9 @@ export const palettes = [
   },
   {
     id: 'ice',
-    name: 'Полночь и лёд',
+    get name() {
+      return tr('Полночь и лёд');
+    },
     canvas: '#0B1120',
     panel: '#162137',
     accent: '#78D8FF',
@@ -17,7 +22,9 @@ export const palettes = [
   },
   {
     id: 'mint',
-    name: 'Чернила и мята',
+    get name() {
+      return tr('Чернила и мята');
+    },
     canvas: '#0C1415',
     panel: '#182526',
     accent: '#61E1B7',
@@ -25,7 +32,9 @@ export const palettes = [
   },
   {
     id: 'lavender',
-    name: 'Сланец и лаванда',
+    get name() {
+      return tr('Сланец и лаванда');
+    },
     canvas: '#121219',
     panel: '#21212E',
     accent: '#B9A1FF',
@@ -33,7 +42,9 @@ export const palettes = [
   },
   {
     id: 'apricot',
-    name: 'Эспрессо и абрикос',
+    get name() {
+      return tr('Эспрессо и абрикос');
+    },
     canvas: '#181210',
     panel: '#2A201D',
     accent: '#FFB07C',
@@ -41,7 +52,9 @@ export const palettes = [
   },
   {
     id: 'platinum',
-    name: 'Уголь и платина',
+    get name() {
+      return tr('Уголь и платина');
+    },
     canvas: '#101010',
     panel: '#202020',
     accent: '#E5E5E5',
@@ -49,7 +62,9 @@ export const palettes = [
   },
   {
     id: 'rose',
-    name: 'Слива и роза',
+    get name() {
+      return tr('Слива и роза');
+    },
     canvas: '#190F1B',
     panel: '#2C1C30',
     accent: '#FF93BB',
@@ -57,7 +72,9 @@ export const palettes = [
   },
   {
     id: 'sage',
-    name: 'Хвоя и шалфей',
+    get name() {
+      return tr('Хвоя и шалфей');
+    },
     canvas: '#101713',
     panel: '#1E2922',
     accent: '#AFD7A6',
@@ -65,7 +82,9 @@ export const palettes = [
   },
   {
     id: 'lime',
-    name: 'Базальт и лайм',
+    get name() {
+      return tr('Базальт и лайм');
+    },
     canvas: '#111410',
     panel: '#20241E',
     accent: '#C4F56A',
@@ -73,7 +92,9 @@ export const palettes = [
   },
   {
     id: 'sun',
-    name: 'Индиго и солнце',
+    get name() {
+      return tr('Индиго и солнце');
+    },
     canvas: '#111326',
     panel: '#202442',
     accent: '#FFD369',

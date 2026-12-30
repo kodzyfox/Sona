@@ -3,6 +3,12 @@
 #import <AVFoundation/AVFoundation.h>
 #import <ApplicationServices/ApplicationServices.h>
 
+bool sona_dock_visible(void) {
+    @autoreleasepool {
+        return NSRunningApplication.currentApplication.activationPolicy == NSApplicationActivationPolicyRegular;
+    }
+}
+
 // Read-only diagnostic. No capture session or permission prompt.
 int sona_microphone_status(void) {
     @autoreleasepool {

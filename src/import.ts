@@ -1,3 +1,4 @@
+import { tr } from './locale.svelte';
 const maxSeconds = 600;
 const sampleRate = 16000;
 
@@ -6,8 +7,8 @@ function checkDuration(file: File, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const audio = new Audio();
-    const timeout = setTimeout(() => done('Не удалось определить длительность файла.'), 12000);
-    const cancel = () => done('Отменено');
+    const timeout = setTimeout(() => done(tr('Не удалось определить длительность файла.')), 12000);
+    const cancel = () => done(tr('Отменено'));
     function done(error?: string) {
       clearTimeout(timeout);
       signal.removeEventListener('abort', cancel);
@@ -20,11 +21,11 @@ function checkDuration(file: File, signal: AbortSignal) {
     audio.preload = 'metadata';
     audio.onloadedmetadata = () => {
       if (!Number.isFinite(audio.duration) || audio.duration <= 0)
-        done('Не удалось определить длительность. Попробуй WAV или MP3.');
-      else if (audio.duration > maxSeconds) done('Выбери запись до 10 минут.');
+        done(tr('Не удалось определить длительность. Попробуй WAV или MP3.'));
+      else if (audio.duration > maxSeconds) done(tr('Выбери запись до 10 минут.'));
       else done();
     };
-    audio.onerror = () => done('Не удалось прочитать файл. Попробуй WAV или MP3.');
+    audio.onerror = () => done(tr('Не удалось прочитать файл. Попробуй WAV или MP3.'));
     signal.addEventListener('abort', cancel, { once: true });
     audio.src = url;
   });
@@ -33,18 +34,18 @@ function checkDuration(file: File, signal: AbortSignal) {
 // No microphone or playback. The file stays in the webview. Only bounded,
 // 16 kHz mono PCM is passed to the recognition worker.
 export async function decodeFile(file: File, signal: AbortSignal) {
-  if (!file.size) throw new Error('В файле нет звука.');
-  if (file.size > 64 * 1024 * 1024) throw new Error('Выбери файл до 64 МБ.');
+  if (!file.size) throw new Error(tr('В файле нет звука.'));
+  if (file.size > 64 * 1024 * 1024) throw new Error(tr('Выбери файл до 64 МБ.'));
   await checkDuration(file, signal);
   const bytes = await file.arrayBuffer();
   signal.throwIfAborted();
   const context = new OfflineAudioContext(1, 1, sampleRate);
   const sound = await context.decodeAudioData(bytes).catch(() => {
-    throw new Error('Формат аудио не поддерживается. Попробуй WAV или MP3.');
+    throw new Error(tr('Формат аудио не поддерживается. Попробуй WAV или MP3.'));
   });
   signal.throwIfAborted();
   if (!sound.length || sound.length > maxSeconds * sampleRate)
-    throw new Error('Выбери запись до 10 минут.');
+    throw new Error(tr('Выбери запись до 10 минут.'));
   const channels = Array.from({ length: sound.numberOfChannels }, (_, i) =>
     sound.getChannelData(i),
   );

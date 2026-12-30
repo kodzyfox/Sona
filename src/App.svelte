@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tr, ui, chooseLanguage } from './locale.svelte';
+
   import { listen } from '@tauri-apps/api/event';
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
@@ -34,6 +36,16 @@
   import Picker from './Picker.svelte';
   import Stats from './Stats.svelte';
   import Welcome from './Welcome.svelte';
+  import Updates from './Updates.svelte';
+  import { getVersion } from '@tauri-apps/api/app';
+  let updates = $state<Updates>();
+  let readyForUpdates = $state(false);
+  let version = $state('');
+  let automatic = $state(localStorage.getItem('sona.automaticUpdates') !== 'off');
+  function toggleUpdates() {
+    automatic = !automatic;
+    localStorage.setItem('sona.automaticUpdates', automatic ? 'on' : 'off');
+  }
   import Access from './Access.svelte';
   import Shortcuts from './Shortcuts.svelte';
   import logo from './icon.svg';
@@ -50,13 +62,13 @@
     type Prefs,
     type Entry,
   } from './data';
-  const pages = [
-    { name: 'Диктовка', icon: AudioLines, key: '1' },
-    { name: 'История', icon: History, key: '2' },
-    { name: 'Словарь', icon: BookOpen, key: '3' },
-    { name: 'Настройки', icon: Settings2, key: ',' },
-    { name: 'Статистика', icon: ChartNoAxesColumn, key: '4' },
-  ];
+  const pages = $derived([
+    { name: tr('Диктовка'), icon: AudioLines, key: '1' },
+    { name: tr('История'), icon: History, key: '2' },
+    { name: tr('Словарь'), icon: BookOpen, key: '3' },
+    { name: tr('Настройки'), icon: Settings2, key: ',' },
+    { name: tr('Статистика'), icon: ChartNoAxesColumn, key: '4' },
+  ]);
   import Languages from './Languages.svelte';
   import { languages, installedCodes, type Installed } from './languages';
   let installed = $state<Installed>({});
@@ -65,15 +77,15 @@
   const optionsFor = (values: string[]) =>
     values.map((value) => ({ value, name: languages[value] || value }));
   let scope = $state('');
-  const phaseLabel: Record<Live['phase'], string> = {
-    loading: 'Загрузка модели…',
-    failed: 'Ошибка загрузки',
-    idle: 'Начать диктовку',
-    starting: 'Подключение микрофона…',
-    recording: 'Слушаю',
-    importing: 'Расшифровка файла',
-    finishing: 'Распознавание…',
-  };
+  const phaseLabel: Record<Live['phase'], string> = $derived({
+    loading: tr('Загрузка модели…'),
+    failed: tr('Ошибка загрузки'),
+    idle: tr('Начать диктовку'),
+    starting: tr('Подключение микрофона…'),
+    recording: tr('Слушаю'),
+    importing: tr('Расшифровка файла'),
+    finishing: tr('Распознавание…'),
+  });
   let live = $state<Live>(initial);
   let page = $state(0),
     reduced = $state(false),
@@ -100,7 +112,7 @@
     terms: [],
   });
   const langOptions = $derived([
-    { name: 'Добавить языки…', value: 'catalog' },
+    { name: tr('Добавить языки…'), value: 'catalog' },
     ...optionsFor([...new Set([...prefs.favorites, 'auto', 'mixed', ...codes])]),
   ]);
   const theme = $derived(paletteFor(prefs.palette));
@@ -135,14 +147,14 @@
   );
   let mac = $derived(platform === 'macos');
   const localFn = $derived(mac && prefs.shortcut === 'Fn' && !full);
-  const shownShortcut = $derived(localFn && backup ? shortcuts[0] : prefs.shortcut);
+
   let devices = $state<string[]>([]),
     deviceError = $state('');
   const mics = $derived([
-    { name: 'Системный микрофон', value: '' },
+    { name: tr('Системный микрофон'), value: '' },
     ...devices.map((value) => ({ value, name: value })),
     ...(prefs.microphone && !devices.includes(prefs.microphone)
-      ? [{ value: prefs.microphone, name: prefs.microphone + ' (недоступен)' }]
+      ? [{ value: prefs.microphone, name: prefs.microphone + tr(' (недоступен)') }]
       : []),
   ]);
   let entries = $state<Entry[]>([]),
@@ -181,11 +193,11 @@
     submitting = $state(false);
   const title = $derived(
     {
-      term: termIndex < 0 ? 'Добавить слово' : 'Изменить слово',
-      edit: 'Изменить текст',
-      delete: 'Удалить диктовку?',
-      clear: 'Очистить историю?',
-      forget: 'Удалить правило?',
+      term: termIndex < 0 ? tr('Добавить слово') : tr('Изменить слово'),
+      edit: tr('Изменить текст'),
+      delete: tr('Удалить диктовку?'),
+      clear: tr('Очистить историю?'),
+      forget: tr('Удалить правило?'),
     }[mode],
   );
   const destructive = $derived(['clear', 'forget', 'delete'].includes(mode));
@@ -208,7 +220,7 @@
     if (active && live.text && transcript && follow) transcript.scrollTop = transcript.scrollHeight;
   });
   function notify(s: unknown) {
-    toast = String(s);
+    toast = tr(String(s));
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => (toast = ''), 3800);
   }
@@ -241,7 +253,7 @@
       entries = await invoke<Entry[]>('history');
       historyError = '';
     } catch (e) {
-      historyError = String(e);
+      historyError = tr(String(e));
     } finally {
       historyReady = true;
     }
@@ -251,7 +263,7 @@
       devices = await invoke<string[]>('microphones');
       deviceError = '';
     } catch (e) {
-      deviceError = 'Не удалось получить список микрофонов. ' + String(e);
+      deviceError = tr('Не удалось получить список микрофонов. ') + String(e);
     }
   }
   function receive(s: Live) {
@@ -300,7 +312,14 @@
     unsaved = !s.live.trial && !!s.live.text && !prefs.history;
     selfTest = s.selfTest;
     welcome = !s.selfTest && !s.prefs.onboarded;
+    if (!s.selfTest) {
+      version = await getVersion().catch(() => '');
+      readyForUpdates = true;
+    }
   }
+  $effect(() => {
+    void invoke('set_ui_language', { english: ui.language === 'en' }).catch(notify);
+  });
   onMount(() => {
     reduced = localStorage.getItem('sona.collapsed') === 'yes';
     const settingsOff = listen('show-settings', () => {
@@ -421,7 +440,7 @@
     validation = '';
     try {
       if (mode === 'term') {
-        if (!spoken.trim() || !written.trim()) throw new Error('Заполни оба поля.');
+        if (!spoken.trim() || !written.trim()) throw new Error(tr('Заполни оба поля.'));
         const terms = [...prefs.terms];
         terms[termIndex < 0 ? terms.length : termIndex] = {
           language: scope,
@@ -433,7 +452,7 @@
       } else if (mode === 'forget') {
         await update({ terms: prefs.terms.filter((_, idx) => idx !== termIndex) });
       } else if (mode === 'edit' && target) {
-        if (!draft.trim()) throw new Error('Введи текст диктовки.');
+        if (!draft.trim()) throw new Error(tr('Введи текст диктовки.'));
         await invoke('edit_entry', { id: target.id, text: draft.trim() });
         await refreshHistory();
       } else if (mode === 'clear' || mode === 'delete') {
@@ -442,7 +461,7 @@
       }
       dialog.close();
     } catch (error) {
-      validation = error instanceof Error ? error.message : String(error);
+      validation = error instanceof Error ? error.message : tr(String(error));
     } finally {
       submitting = false;
     }
@@ -460,7 +479,10 @@
   function formatKey(k: string) {
     return mac
       ? ((
-          { Ctrl: '⌃', Shift: '⇧', Alt: '⌥', Space: 'Пробел', Super: '⌘' } as Record<string, string>
+          { Ctrl: '⌃', Shift: '⇧', Alt: '⌥', Space: tr('Пробел'), Super: '⌘' } as Record<
+            string,
+            string
+          >
         )[k] ?? k)
       : k;
   }
@@ -476,9 +498,10 @@
   {#if wayland}
     <div class="option">
       <div>
-        <strong>Сочетание клавиш</strong><small
-          >В настройках системы назначь команду <code>sona --toggle</code>. Sona должна быть
-          запущена.</small
+        <strong>{tr('Сочетание клавиш')}</strong><small
+          >{tr('В настройках системы назначь команду')} <code>sona --toggle</code>{tr(
+            '. Sona должна быть запущена.',
+          )}</small
         >
       </div>
     </div>
@@ -494,9 +517,23 @@
     />
   {/if}
 {/snippet}
+{#snippet interfaceLanguage()}
+  <div class="option">
+    <strong>{tr('Язык интерфейса')}</strong>
+    <Picker
+      label={tr('Язык интерфейса')}
+      options={[
+        { value: 'ru', name: 'Русский' },
+        { value: 'en', name: 'English' },
+      ]}
+      value={ui.language}
+      choose={async (value) => chooseLanguage(value)}><Globe2 size={16} /></Picker
+    >
+  </div>
+{/snippet}
 {#snippet langSelect()}
   <Picker
-    label="Язык диктовки"
+    label={tr('Язык диктовки')}
     options={langOptions}
     value={prefs.language}
     disabled={active || saving}
@@ -510,21 +547,21 @@
 {/snippet}
 {#snippet micSelect()}
   <Picker
-    label="Микрофон"
+    label={tr('Микрофон')}
     options={mics}
     value={prefs.microphone}
     disabled={active || saving}
     choose={(microphone) => setPref({ microphone })}
     refresh={microphones}
-    secondary={!prefs.microphone && page === 0 && !welcome ? 'Микрофон' : ''}
+    secondary={!prefs.microphone && page === 0 && !welcome ? tr('Микрофон') : ''}
   >
     <Mic size={16} />
   </Picker>
 {/snippet}
 {#snippet shortcut()}
-  {#each shownShortcut.split('+') as key}<kbd>{formatKey(key)}</kbd>{/each}
+  {#each prefs.shortcut.split('+') as key}<kbd>{formatKey(key)}</kbd>{/each}
 {/snippet}
-{#snippet toggle(value: boolean, label: string, description: string, fn: () => Promise<void>)}
+{#snippet toggle(value: boolean, label: string, description: string, fn: () => void)}
   <button
     class="option switch"
     role="switch"
@@ -556,7 +593,7 @@
     />
     {#if search}<button
         class="icon"
-        aria-label="Сбросить поиск"
+        aria-label={tr('Сбросить поиск')}
         onclick={() => {
           search = '';
           searchBox.focus();
@@ -568,17 +605,17 @@
 {#snippet copyButton(text: string, id: number)}
   <button
     class={['icon', 'copy', { copied: copied === id }]}
-    aria-label="Скопировать"
-    title="Скопировать"
+    aria-label={tr('Скопировать')}
+    title={tr('Скопировать')}
     onclick={() => copy(text, id)}
   >
-    {#if copied === id}<Check size={17} /><span class="copy-label">Скопировано</span>
+    {#if copied === id}<Check size={17} /><span class="copy-label">{tr('Скопировано')}</span>
     {:else}<Copy size={16} />{/if}
   </button>
 {/snippet}
 {#snippet row(item: Entry)}
   <article class="entry">
-    <button class="read" onclick={() => show('edit', item)} title="Открыть и исправить текст">
+    <button class="read" onclick={() => show('edit', item)} title={tr('Открыть и исправить текст')}>
       <time datetime={new Date(item.time * 1000).toISOString()}>{clock(item.time)}</time>
       <span class="phrase">{item.text}</span>
       <span class="length">{duration(item.duration)}</span>
@@ -587,17 +624,17 @@
     {@render copyButton(item.text, item.id)}
     <button
       class="icon danger"
-      title="Удалить диктовку"
-      aria-label="Удалить диктовку"
+      title={tr('Удалить диктовку')}
+      aria-label={tr('Удалить диктовку')}
       onclick={() => show('delete', item)}><Trash2 size={16} /></button
     >
   </article>
 {/snippet}
 {#snippet historyFailure()}
   <div class="alert" role="alert">
-    <CircleAlert size={18} /><span>История недоступна. {historyError}</span><button
+    <CircleAlert size={18} /><span>{tr('История недоступна.')} {historyError}</span><button
       class="plain"
-      onclick={refreshHistory}><RotateCcw size={14} />Повторить</button
+      onclick={refreshHistory}><RotateCcw size={14} />{tr('Повторить')}</button
     >
   </div>
 {/snippet}
@@ -622,27 +659,32 @@
       </div>
       <button
         class="icon sidebar-toggle"
-        aria-label={reduced ? 'Развернуть панель' : 'Свернуть панель'}
+        aria-label={reduced ? tr('Развернуть панель') : tr('Свернуть панель')}
         aria-expanded={!reduced}
-        title={(reduced ? 'Развернуть' : 'Свернуть') + ' панель (' + (mac ? '⌘B' : 'Ctrl+B') + ')'}
+        title={(reduced ? tr('Развернуть') : tr('Свернуть')) +
+          tr(' панель (') +
+          (mac ? '⌘B' : 'Ctrl+B') +
+          ')'}
         onclick={collapse}><PanelLeft size={17} /></button
       >
     </div>
-    <nav aria-label="Разделы">
+    <nav aria-label={tr('Разделы')}>
       {@render navButton(0)}{@render navButton(1)}{@render navButton(2)}{@render navButton(4)}
     </nav>
     <div class="bottom">
       {@render navButton(3)}
       <div
         class="model"
-        title={live.phase === 'failed' ? live.note : 'TinyASR обрабатывает речь на этом устройстве'}
+        title={live.phase === 'failed'
+          ? tr(live.note)
+          : tr('TinyASR обрабатывает речь на этом устройстве')}
       >
         <ShieldCheck size={17} /><span
           >{live.phase === 'failed'
-            ? 'Ошибка модели'
+            ? tr('Ошибка модели')
             : live.phase === 'loading'
-              ? 'Загрузка…'
-              : 'На устройстве'}</span
+              ? tr('Загрузка…')
+              : tr('На устройстве')}</span
         >
       </div>
     </div>
@@ -662,45 +704,47 @@
             />
             <button
               class="pick-trigger import-file"
-              title="Расшифровать аудиофайл до 10 минут и 64 МБ"
-              aria-label="Расшифровать аудиофайл"
+              title={tr('Расшифровать аудиофайл до 10 минут и 64 МБ')}
+              aria-label={tr('Расшифровать аудиофайл')}
               disabled={active || busy || saving}
               onclick={() => audioInput?.click()}
-              ><FileAudio size={16} /> <span>Аудиофайл</span></button
+              ><FileAudio size={16} /> <span>{tr('Аудиофайл')}</span></button
             >
             <i></i>{@render micSelect()}<i></i>{@render langSelect()}
           </div>
         {:else if page === 2}
           <button class="primary" disabled={active || saving} onclick={() => show('term')}
-            ><Plus size={16} />Добавить слово</button
+            ><Plus size={16} />{tr('Добавить слово')}</button
           >
         {:else if page === 1 && entries.length > 0}
           <button class="plain danger" onclick={() => show('clear')}
-            ><Trash2 size={15} />Очистить историю</button
+            ><Trash2 size={15} />{tr('Очистить историю')}</button
           >
         {/if}
       </header>
       {#if live.phase === 'failed'}<div class="alert" role="alert">
-          <CircleAlert size={18} />{live.note}
+          <CircleAlert size={18} />{tr(live.note)}
         </div>{/if}
       {#if page !== 0 && active}
         <button class="in-progress" onclick={() => go(0)}
-          ><AudioLines size={17} />{decoding ? 'Подготовка аудиофайла…' : phaseLabel[live.phase]}
+          ><AudioLines size={17} />{decoding
+            ? tr('Подготовка аудиофайла…')
+            : phaseLabel[live.phase]}
           <span>{decoding ? '' : duration(live.seconds)}</span><ChevronRight size={16} /></button
         >
       {/if}
       {#if (page === 0 || page === 3) && deviceError}<div class="alert" role="alert">
-          {deviceError}<button class="plain" onclick={microphones}>Повторить</button>
+          {deviceError}<button class="plain" onclick={microphones}>{tr('Повторить')}</button>
         </div>{/if}
       {#if page === 0}
-        <section class={['recorder', { active }]} aria-label="Запись">
+        <section class={['recorder', { active }]} aria-label={tr('Запись')}>
           <div class="stage">
             {#if importing}
               <div class="file-progress" role="status">
                 <FileAudio size={32} />
-                <h2>{decoding ? 'Подготовка аудиофайла…' : phaseLabel[live.phase]}</h2>
+                <h2>{decoding ? tr('Подготовка аудиофайла…') : phaseLabel[live.phase]}</h2>
                 <progress
-                  aria-label="Обработано"
+                  aria-label={tr('Обработано')}
                   max={live.total || 1}
                   value={decoding ? undefined : live.seconds}
                 ></progress>
@@ -720,9 +764,9 @@
                 </svg>
                 <button
                   class="mic"
-                  aria-label={active ? 'Завершить диктовку' : 'Начать диктовку'}
+                  aria-label={active ? tr('Завершить диктовку') : tr('Начать диктовку')}
                   disabled={busy}
-                  title={active ? 'Завершить диктовку' : 'Начать диктовку'}
+                  title={active ? tr('Завершить диктовку') : tr('Начать диктовку')}
                   onclick={() => record(active ? 'stop' : 'button').catch(notify)}
                 >
                   {#if busy}<LoaderCircle class="animate-spin" size={26} />
@@ -762,29 +806,27 @@
                     / {duration(live.total)}{/if}</time
                 >{/if}
               {#if live.phase !== 'finishing'}<button class="plain" onclick={cancel}
-                  >Отменить <kbd>Esc</kbd></button
+                  >{tr('Отменить')} <kbd>Esc</kbd></button
                 >{/if}
             {:else if busy}
               <span role="status">{phaseLabel[live.phase]}</span>
             {:else if shortcutError || wayland}
               <button class="plain" onclick={() => go(3)}
-                >{shortcutError || 'Настроить сочетание клавиш'}<ChevronRight size={14} /></button
+                >{tr(shortcutError) || tr('Настроить сочетание клавиш')}<ChevronRight
+                  size={14}
+                /></button
               >
             {:else}
               <button
                 class="keys"
-                title="Настроить сочетание клавиш"
-                aria-label={'Изменить сочетание клавиш ' + shownShortcut}
+                title={tr('Настроить сочетание клавиш')}
+                aria-label={tr('Изменить сочетание клавиш ') + prefs.shortcut}
                 onclick={() => go(3)}
               >
                 <span
-                  >{localFn
-                    ? backup
-                      ? 'Для записи в фоне удерживай'
-                      : 'Для записи в окне Sona удерживай'
-                    : prefs.hold || prefs.shortcut === 'Fn'
-                      ? 'Удерживай для записи'
-                      : 'Нажми для записи'}</span
+                  >{prefs.hold || prefs.shortcut === 'Fn'
+                    ? tr('Удерживай для записи')
+                    : tr('Нажми для записи')}</span
                 >{@render shortcut()}
               </button>
             {/if}
@@ -794,12 +836,12 @@
               <span
                 >{prefs.paste
                   ? localFn
-                    ? 'Настрой доступ для Fn и вставки'
-                    : 'Для вставки нужен доступ к приложению'
-                  : 'Включено только копирование'}</span
+                    ? tr('Настрой доступ для Fn и вставки')
+                    : tr('Для вставки нужен доступ к приложению')
+                  : tr('Включено только копирование')}</span
               >
               <button class="link" onclick={setupPaste}
-                >Настроить вставку <ChevronRight size={14} /></button
+                >{tr('Настроить вставку')} <ChevronRight size={14} /></button
               >
             </div>
           {/if}
@@ -807,16 +849,22 @@
 
         {#if !live.trial && (active || (live.text && dismissed !== live.serial && (unsaved || historyError)))}
           <div class="line">
-            <h2>{active ? 'Распознавание' : viewingOriginal ? 'Исходный текст' : 'Результат'}</h2>
+            <h2>
+              {active
+                ? tr('Распознавание')
+                : viewingOriginal
+                  ? tr('Исходный текст')
+                  : tr('Результат')}
+            </h2>
             {#if !active}<div class="actions">
                 {#if live.original}<button
                     class="plain"
                     onclick={() => (viewingOriginal = !viewingOriginal)}
-                    >{viewingOriginal ? 'Вернуть результат' : 'Показать исходный'}</button
+                    >{viewingOriginal ? tr('Вернуть результат') : tr('Показать исходный')}</button
                   >{/if}
                 {@render copyButton(resultText, viewingOriginal ? -2 : -1)}<button
                   class="icon"
-                  aria-label="Скрыть"
+                  aria-label={tr('Скрыть')}
                   onclick={() => (dismissed = live.serial)}><X size={16} /></button
                 >
               </div>{/if}
@@ -828,25 +876,25 @@
               (follow = e.scrollHeight - e.scrollTop - e.clientHeight < 30)}
           >
             {#if !decoding && resultText}{resultText}{:else}<span
-                >{importing ? 'Здесь появится текст записи.' : 'Начни говорить…'}</span
+                >{importing ? tr('Здесь появится текст записи.') : tr('Начни говорить…')}</span
               >{/if}
           </div>
         {:else}
           <div class="line">
             <h2>
               {historyReady && !entries.length && prefs.history && !historyError
-                ? 'Как начать'
-                : 'Последние диктовки'}
+                ? tr('Как начать')
+                : tr('Последние диктовки')}
             </h2>
             <button class="plain" onclick={() => go(1)}
-              >Вся история <ChevronRight size={15} /></button
+              >{tr('Вся история')} <ChevronRight size={15} /></button
             >
           </div>
           {#if historyError}{@render historyFailure()}
-          {:else if !historyReady}<p class="note" role="status">Загрузка истории…</p>
+          {:else if !historyReady}<p class="note" role="status">{tr('Загрузка истории…')}</p>
           {:else if entries.length}
             {#each entries.slice(0, 5) as item, i (item.id)}
-              {#if day(item.time) !== 'Сегодня' && (!i || day(item.time) !== day(entries[i - 1].time))}
+              {#if day(item.time) !== tr('Сегодня') && (!i || day(item.time) !== day(entries[i - 1].time))}
                 <h3 class="day">{day(item.time)}</h3>
               {/if}
               {@render row(item)}
@@ -854,33 +902,35 @@
           {:else if prefs.history}
             <div class="start-guide">
               <div>
-                <h3>Первая диктовка</h3>
-                <p>Нажми на микрофон и произнеси фразу. Нажми ещё раз, чтобы получить текст.</p>
+                <h3>{tr('Первая диктовка')}</h3>
+                <p>
+                  {tr('Нажми на микрофон и произнеси фразу. Нажми ещё раз, чтобы получить текст.')}
+                </p>
               </div>
               <div>
-                <h3>В других приложениях</h3>
+                <h3>{tr('В других приложениях')}</h3>
                 <p>
                   {wayland
-                    ? 'Назначь в системе сочетание клавиш для sona --toggle.'
-                    : 'Поставь курсор в поле ввода и используй сочетание клавиш.'}
+                    ? tr('Назначь в системе сочетание клавиш для sona --toggle.')
+                    : tr('Поставь курсор в поле ввода и используй сочетание клавиш.')}
                   {prefs.paste && !wayland
-                    ? 'После остановки записи Sona вставит текст, если поле доступно.'
-                    : 'Текст останется в буфере обмена.'}
+                    ? tr('После остановки записи Sona вставит текст, если поле доступно.')
+                    : tr('Текст останется в буфере обмена.')}
                 </p>
               </div>
             </div>
           {:else}{@render empty(
-              'История отключена',
-              'Результат появится здесь до следующей диктовки.',
+              tr('История отключена'),
+              tr('Результат появится здесь до следующей диктовки.'),
             )}{/if}
         {/if}
       {:else if page === 1}
         <div class="filters">
-          {@render searchField('Поиск по истории')}
+          {@render searchField(tr('Поиск по истории'))}
           <Picker
-            label="Фильтр по языку"
+            label={tr('Фильтр по языку')}
             options={[
-              { name: 'Все языки', value: '' },
+              { name: tr('Все языки'), value: '' },
               ...optionsFor([...new Set([...codes, 'mixed', ...entries.map((e) => e.language)])]),
             ]}
             value={filter}
@@ -890,9 +940,9 @@
             }}
           />
         </div>
-        {#if !prefs.history}<p class="note">Сохранение новых диктовок отключено.</p>{/if}
+        {#if !prefs.history}<p class="note">{tr('Сохранение новых диктовок отключено.')}</p>{/if}
         {#if historyError}{@render historyFailure()}
-        {:else if !historyReady}<p class="note" role="status">Загрузка истории…</p>
+        {:else if !historyReady}<p class="note" role="status">{tr('Загрузка истории…')}</p>
         {:else if results.length}
           {#each visible as item, i (item.id)}
             {#if !i || day(item.time) !== day(visible[i - 1].time)}<h2 class="day">
@@ -901,33 +951,35 @@
             {@render row(item)}
           {/each}
           {#if results.length > limit}<button class="secondary more" onclick={() => (limit += 40)}
-              >Показать ещё</button
+              >{tr('Показать ещё')}</button
             >{/if}
         {:else if search || filter}{@render empty(
-            'Ничего не найдено',
-            'Измени запрос или выбери другой язык.',
+            tr('Ничего не найдено'),
+            tr('Измени запрос или выбери другой язык.'),
           )}
         {:else}{@render empty(
-            'Пока нет диктовок',
+            tr('Пока нет диктовок'),
             prefs.history
-              ? 'Здесь будут храниться распознанные тексты.'
-              : 'Включи сохранение в настройках.',
+              ? tr('Здесь будут храниться распознанные тексты.')
+              : tr('Включи сохранение в настройках.'),
           )}{/if}
       {:else if page === 2}
         <p class="intro">
-          Задай написание имён, названий и терминов. Например, «гит хаб» заменится на «GitHub».
+          {tr(
+            'Задай написание имён, названий и терминов. Например, «гит хаб» заменится на «GitHub».',
+          )}
         </p>
         {#if prefs.terms.length || search}
-          {@render searchField('Поиск по словарю')}
+          {@render searchField(tr('Поиск по словарю'))}
           {#if terms.length}
             <div class="pair labels">
-              <span>Как произносишь</span><span></span><span>Как писать</span>
+              <span>{tr('Как произносишь')}</span><span></span><span>{tr('Как писать')}</span>
             </div>
             {#each terms as t (t.index)}
               <div class="term">
                 <button
                   class="pair"
-                  title="Изменить слово"
+                  title={tr('Изменить слово')}
                   disabled={active || saving}
                   onclick={() => show('term', null, t.index)}
                 >
@@ -939,120 +991,129 @@
                 <button
                   disabled={active || saving}
                   class="icon danger"
-                  aria-label="Удалить правило"
+                  aria-label={tr('Удалить правило')}
                   onclick={() => show('forget', null, t.index)}><Trash2 size={16} /></button
                 >
               </div>
             {/each}
           {:else}{@render empty(
-              'Ничего не найдено',
-              'Проверь произношение или написание слова.',
+              tr('Ничего не найдено'),
+              tr('Проверь произношение или написание слова.'),
             )}{/if}
         {:else}
-          {@render empty('Словарь пока пуст', 'Добавь слово и укажи, как его нужно записывать.')}
+          {@render empty(
+            tr('Словарь пока пуст'),
+            tr('Добавь слово и укажи, как его нужно записывать.'),
+          )}
         {/if}
       {:else if page === 4}
         {#if historyError}{@render historyFailure()}
         {:else if historyReady}<Stats {entries} enabled={prefs.history} />
-        {:else}<p class="note">Загрузка истории…</p>{/if}
+        {:else}<p class="note">{tr('Загрузка истории…')}</p>{/if}
       {:else}
-        <h2 class="subtitle">Оформление</h2>
+        <h2 class="subtitle">{tr('Оформление')}</h2>
+        {@render interfaceLanguage()}
         <Palettes {theme} glow={prefs.glow} disabled={saving || active} save={update} />
-        <h2 class="subtitle">Запись</h2>
-        <div class="option"><strong>Микрофон</strong>{@render micSelect()}</div>
+        <h2 class="subtitle">{tr('Запись')}</h2>
+        <div class="option"><strong>{tr('Микрофон')}</strong>{@render micSelect()}</div>
         <div class="option">
           <div>
-            <strong>Язык речи</strong>{#if prefs.language === 'auto'}<small
-                >Один язык на всю запись. Список можно изменить в языковых пакетах.</small
+            <strong>{tr('Язык речи')}</strong>{#if prefs.language === 'auto'}<small
+                >{tr('Один язык на всю запись. Список можно изменить в языковых пакетах.')}</small
               >{:else if prefs.language === 'mixed'}<small
-                >Сделай паузу чуть дольше секунды. Выбраны {prefs.mixedLanguages
-                  .map((c) => languages[c])
-                  .join(', ')}.</small
+                >{tr('Сделай паузу чуть дольше секунды. Выбраны')}
+                {prefs.mixedLanguages.map((c) => languages[c]).join(', ')}.</small
               >{/if}
           </div>
           {@render langSelect()}
         </div>
         <div class="option">
           <div>
-            <strong>Языковые пакеты</strong><small
-              >Избранное, автоопределение и смена языка после паузы</small
+            <strong>{tr('Языковые пакеты')}</strong><small
+              >{tr('Избранное, автоопределение и смена языка после паузы')}</small
             >
           </div>
           <button class="secondary" disabled={active || saving} onclick={() => manager.open(0)}
-            >Управлять <ChevronRight size={14} /></button
+            >{tr('Управлять')} <ChevronRight size={14} /></button
           >
         </div>
         {@render hotkey()}
         {#if !wayland && prefs.shortcut !== 'Fn'}
           {@render toggle(
             prefs.hold,
-            'Удерживать для записи',
+            tr('Удерживать для записи'),
             prefs.hold
-              ? 'Отпусти клавиши, чтобы завершить диктовку.'
-              : 'Нажми сочетание ещё раз, чтобы остановить запись.',
+              ? tr('Отпусти клавиши, чтобы завершить диктовку.')
+              : tr('Нажми сочетание ещё раз, чтобы остановить запись.'),
             () => setPref({ hold: !prefs.hold }),
           )}
         {/if}
         <div class="option">
           <div>
-            <strong>Автоостановка</strong><small
-              >После паузы в речи. При удержании клавиш запись идёт до отпускания.</small
+            <strong>{tr('Автоостановка')}</strong><small
+              >{tr('После паузы в речи. При удержании клавиш запись идёт до отпускания.')}</small
             >
           </div>
           <Picker
-            label="Автоостановка"
+            label={tr('Автоостановка')}
             value={String(prefs.autoStop ?? 0)}
             disabled={active || saving}
             options={[
-              { name: 'Выкл.', value: '0' },
-              { name: 'После 2 с', value: '2' },
-              { name: 'После 3 с', value: '3' },
-              { name: 'После 5 с', value: '5' },
+              { name: tr('Выкл.'), value: '0' },
+              { name: tr('После 2 с'), value: '2' },
+              { name: tr('После 3 с'), value: '3' },
+              { name: tr('После 5 с'), value: '5' },
             ]}
             choose={(value) => setPref({ autoStop: Number(value) })}
           />
         </div>
-        <h2 class="subtitle">Качество диктовки</h2>
+        <h2 class="subtitle">{tr('Качество диктовки')}</h2>
         {@render toggle(
           prefs.cleanText,
-          'Убирать запинки',
-          'Убирает «эм», повторы начала фразы и явные поправки времени. Исходный текст можно посмотреть в записи.',
+          tr('Убирать запинки'),
+          tr(
+            'Убирает «эм», повторы начала фразы и явные поправки времени. Исходный текст можно посмотреть в записи.',
+          ),
           () => setPref({ cleanText: !prefs.cleanText }),
         )}
         {@render toggle(
           prefs.voiceLayout,
-          'Абзацы голосом',
-          'Произнеси «новый абзац» или «новая строка» между фразами с короткими паузами.',
+          tr('Абзацы голосом'),
+          tr('Произнеси «новый абзац» или «новая строка» между фразами с короткими паузами.'),
           () => setPref({ voiceLayout: !prefs.voiceLayout }),
         )}
-        <h2 class="subtitle">Индикация записи</h2>
+        <h2 class="subtitle">{tr('Индикация записи')}</h2>
         {@render toggle(
           prefs.glow,
-          'Сияние панели',
-          'Яркость контура меняется вместе с голосом при диктовке в других приложениях.',
+          tr('Сияние панели'),
+          tr('Яркость контура меняется вместе с голосом при диктовке в других приложениях.'),
           () => setPref({ glow: !prefs.glow }),
         )}
         {@render toggle(
           prefs.sounds,
-          'Звуки записи',
-          'Короткие сигналы при включении и выключении микрофона.',
+          tr('Звуки записи'),
+          tr('Короткие сигналы при включении и выключении микрофона.'),
           () => setPref({ sounds: !prefs.sounds }),
         )}
         <button class="link access" disabled={active || saving} onclick={() => (welcome = true)}
-          >Пройти настройку и проверить микрофон <ChevronRight size={14} /></button
+          >{tr('Пройти настройку и проверить микрофон')} <ChevronRight size={14} /></button
         >
-        <h2 class="subtitle">Текст и приложение</h2>
-        {#if wayland}<p class="note">В Wayland текст копируется в буфер для ручной вставки.</p>
+        <h2 class="subtitle">{tr('Текст и приложение')}</h2>
+        {#if wayland}<p class="note">
+            {tr('В Wayland текст копируется в буфер для ручной вставки.')}
+          </p>
         {:else}
           <div id="paste-settings">
             {@render toggle(
               prefs.paste,
-              'Автоматическая вставка',
+              tr('Автоматическая вставка'),
               prefs.paste
                 ? mac && !access
-                  ? 'Выбери, куда Sona сможет вставлять текст после диктовки.'
-                  : 'Начни диктовку горячими клавишами. Если вставить текст в активное поле не получится, Sona скопирует его в буфер.'
-                : 'В других приложениях вставляй текст из буфера вручную.',
+                  ? tr('Выбери, куда Sona сможет вставлять текст после диктовки.')
+                  : tr(
+                      'Начни диктовку горячими клавишами. Если вставить текст в активное поле не получится, Sona скопирует его в буфер.',
+                    )
+                : tr('В других приложениях вставляй текст из буфера вручную.'),
               () => setPref({ paste: !prefs.paste }),
             )}
             {#if mac && (prefs.paste || prefs.shortcut === 'Fn')}
@@ -1062,23 +1123,46 @@
         {/if}
         {@render toggle(
           prefs.history,
-          'Сохранять историю',
-          'Только текст на этом устройстве. Удалить записи можно в истории.',
+          tr('Сохранять историю'),
+          tr('Только текст на этом устройстве. Удалить записи можно в истории.'),
           () => setPref({ history: !prefs.history }),
         )}
-        {@render toggle(autostart, 'Запускать при входе в систему', '', startup)}
-        <footer>
-          <span>TinyASR распознаёт речь на устройстве. Аудио не сохраняется.</span><span
-            >Sona 1.0.0</span
+        {@render toggle(autostart, tr('Запускать при входе в систему'), '', startup)}
+        <h2 class="subtitle">{tr('Обновления')}</h2>
+        {@render toggle(
+          automatic,
+          tr('Проверять при запуске'),
+          tr('Sona проверяет новые версии на GitHub. Установка только с твоего согласия.'),
+          toggleUpdates,
+        )}
+        <div class="option">
+          <div><strong>Sona {version}</strong><small>by Kodzy</small></div>
+          <button
+            class="secondary"
+            disabled={!readyForUpdates || active || saving}
+            onclick={() => updates?.check()}>{tr('Проверить обновления')}</button
           >
+        </div>
+        <footer>
+          <span>{tr('TinyASR распознаёт речь на устройстве. Аудио не сохраняется.')}</span>
         </footer>
       {/if}
     </div>
   </main>
 </div>
 
+{#if readyForUpdates}
+  <Updates
+    bind:this={updates}
+    {version}
+    {automatic}
+    blocked={welcome || saving}
+    running={active || live.phase === 'loading'}
+  />
+{/if}
 {#if welcome}
   <Welcome
+    {interfaceLanguage}
     {prefs}
     {live}
     {active}
@@ -1108,31 +1192,31 @@
 >
   <form onsubmit={confirm}>
     <div class="line">
-      <h2 id="modal-title">{compare ? 'Исходный текст' : title}</h2>
-      <button class="icon" type="button" aria-label="Закрыть" onclick={() => dialog.close()}
+      <h2 id="modal-title">{compare ? tr('Исходный текст') : title}</h2>
+      <button class="icon" type="button" aria-label={tr('Закрыть')} onclick={() => dialog.close()}
         ><X size={17} /></button
       >
     </div>
     {#if mode === 'term'}
       <label
-        >Язык правила
+        >{tr('Язык правила')}
         <select class="term-language" bind:value={scope}>
-          <option value="">Все языки</option>
+          <option value="">{tr('Все языки')}</option>
           {#each [...new Set([...codes, ...(scope ? [scope] : [])])] as code}<option value={code}
               >{languages[code]}</option
             >{/each}
         </select>
       </label>
       <label
-        >Как произносишь<input
+        >{tr('Как произносишь')}<input
           required
           maxlength="80"
-          placeholder="гит хаб"
+          placeholder={tr('гит хаб')}
           bind:value={spoken}
         /></label
       >
       <label
-        >Как писать<input
+        >{tr('Как писать')}<input
           required
           maxlength="80"
           placeholder="GitHub"
@@ -1141,22 +1225,22 @@
       >
     {:else if mode === 'edit' && target}
       <div class="metadata">
-        <span>{day(target.time)} в {clock(target.time)}</span><span
+        <span>{day(target.time)} {tr('в')} {clock(target.time)}</span><span
           >{duration(target.duration)}</span
         ><span>{languages[target.language]}</span>
         {#if target.original && !compare}
           <button type="button" class="link compare" onclick={() => (compare = true)}
-            >Показать исходный</button
+            >{tr('Показать исходный')}</button
           >
         {:else if target.original}
           <div class="compare">{@render copyButton(target.original, -3)}</div>
         {/if}
       </div>
       {#if compare && target.original}
-        <textarea readonly aria-label="Исходный текст" value={target.original}></textarea>
+        <textarea readonly aria-label={tr('Исходный текст')} value={target.original}></textarea>
       {:else}
         <textarea
-          aria-label="Текст диктовки"
+          aria-label={tr('Текст диктовки')}
           bind:value={draft}
           required
           onkeydown={(e) => {
@@ -1166,30 +1250,36 @@
         ></textarea>
       {/if}
     {:else if mode === 'forget'}<p>
-        «{prefs.terms[termIndex]?.spoken}» больше не будет заменяться на «{prefs.terms[termIndex]
-          ?.written}».
+        «{prefs.terms[termIndex]?.spoken}{tr('» больше не будет заменяться на «')}{prefs.terms[
+          termIndex
+        ]?.written}».
       </p>
     {:else}<p>
         {mode === 'clear'
-          ? 'Все сохранённые тексты будут удалены с этого устройства.'
-          : 'Текст исчезнет из истории.'} Это действие нельзя отменить.
+          ? tr('Все сохранённые тексты будут удалены с этого устройства.')
+          : tr('Текст исчезнет из истории.')}
+        {tr('Это действие нельзя отменить.')}
       </p>{/if}
     {#if validation}<p class="error" role="alert">{validation}</p>{/if}
     <div class="dialog-actions">
       {#if compare && target?.original}
-        <button type="button" class="secondary" onclick={() => (compare = false)}>Назад</button>
+        <button type="button" class="secondary" onclick={() => (compare = false)}
+          >{tr('Назад')}</button
+        >
         <button
           type="button"
           class="primary"
           onclick={() => {
             draft = target?.original ?? draft;
             compare = false;
-          }}>Использовать исходный</button
+          }}>{tr('Использовать исходный')}</button
         >
       {:else}
-        <button class="secondary" type="button" onclick={() => dialog.close()}>Отмена</button>
+        <button class="secondary" type="button" onclick={() => dialog.close()}
+          >{tr('Отмена')}</button
+        >
         <button class={['primary', { delete: destructive }]} disabled={submitting} type="submit"
-          >{destructive ? 'Удалить' : 'Сохранить'}{#if mode === 'edit'}<CornerDownLeft
+          >{destructive ? tr('Удалить') : tr('Сохранить')}{#if mode === 'edit'}<CornerDownLeft
               size={14}
             />{/if}</button
         >
@@ -1198,4 +1288,4 @@
   </form>
 </dialog>
 {#if toast}<div class="toast" role="status">{toast}</div>{/if}
-<span class="sr-only" role="status">{copied !== null ? 'Текст скопирован' : ''}</span>
+<span class="sr-only" role="status">{copied !== null ? tr('Текст скопирован') : ''}</span>

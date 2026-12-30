@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tr } from './locale.svelte';
+
   import { X, Check, LoaderCircle, Mic, CircleAlert } from '@lucide/svelte';
   import { duration, record, type Live } from './data';
   let {
@@ -11,7 +13,7 @@
   const done = $derived(!preview && live.phase === 'idle');
   const recording = $derived(live.phase === 'recording');
   const finishing = $derived(live.phase === 'finishing');
-  const message = $derived(live.note || (live.text ? 'Готово' : 'Отменено'));
+  const message = $derived(tr(live.note) || (live.text ? tr('Готово') : tr('Отменено')));
   const success = $derived(!!live.text && (!live.note || live.note === 'Текст скопирован'));
   const glow = $derived(live.glow !== false);
   let samples = $state<number[]>([]);
@@ -55,12 +57,12 @@
         <span>{message}</span>
       </div>
     {:else if ready}
-      <button class="trial" onclick={start}><Mic size={17} />Пробная диктовка</button>
+      <button class="trial" onclick={start}><Mic size={17} />{tr('Пробная диктовка')}</button>
     {:else}
       <button
         class="round cancel"
-        aria-label="Отменить"
-        title="Отменить"
+        aria-label={tr('Отменить')}
+        title={tr('Отменить')}
         disabled={finishing}
         onclick={() => record('cancel')}><X size={17} /></button
       >
@@ -77,14 +79,16 @@
         </div>
         <time>{duration(live.seconds)}</time>
       {:else}
-        <span class="phase" role="status">{finishing ? 'Распознавание…' : 'Подключение…'}</span>
+        <span class="phase" role="status"
+          >{finishing ? tr('Распознавание…') : tr('Подключение…')}</span
+        >
       {/if}
       {#if finishing}<span class="round"><LoaderCircle class="animate-spin" size={18} /></span>
       {:else}
         <button
           class="round stop"
-          aria-label="Завершить"
-          title="Завершить"
+          aria-label={tr('Завершить')}
+          title={tr('Завершить')}
           onclick={() => record('stop')}><i></i></button
         >
       {/if}

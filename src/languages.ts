@@ -1,3 +1,4 @@
+import { tr, ui } from './locale.svelte';
 import manifest from '../src-tauri/src/catalog.json';
 
 export const packs = manifest.packs;
@@ -40,15 +41,34 @@ const label = (code: string) => {
   return v.charAt(0).toUpperCase() + v.slice(1);
 };
 export const russian = Object.fromEntries(codes.map((c) => [c, label(c)]));
-export const languages: Record<string, string> = {
-  ...Object.fromEntries(
-    codes.map((c) => [c, russian[c] + (variants[c] ? ' · ' + variants[c] : '')]),
+function localized(code: string) {
+  if (ui.language === 'ru') return russian[code];
+  const name = english.of(lang(code)) || code;
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+export const languages: Record<string, string> = Object.defineProperties(
+  {
+    get mixed() {
+      return tr('Несколько языков');
+    },
+    get auto() {
+      return tr('Автоопределение');
+    },
+  },
+  Object.fromEntries(
+    codes.map((c) => [
+      c,
+      {
+        enumerable: true,
+        get() {
+          if (c === 'en') return 'English';
+          if (c === 'uk') return tr('Українська');
+          return localized(c) + (variants[c] ? ' · ' + tr(variants[c]) : '');
+        },
+      },
+    ]),
   ),
-  en: 'English',
-  uk: 'Українська',
-  mixed: 'Несколько языков',
-  auto: 'Автоопределение',
-};
+);
 const native = (code: string) => {
   try {
     return new Intl.DisplayNames(lang(code), { type: 'language' }).of(lang(code)) || '';
@@ -67,28 +87,26 @@ export function installedCodes(files: Installed) {
   const extra = packs
     .filter((p) => files[p.id])
     .flatMap((p) => p.codes)
-    .sort((a, b) => languages[a].localeCompare(languages[b], 'ru'));
+    .sort((a, b) => languages[a].localeCompare(languages[b], ui.language));
   return [...new Set(['ru', 'en', 'uk', ...extra])];
 }
 // TinyLID selects the first spelling in model order for each spoken language.
 export const defaults = (list: string[]) =>
   list.filter((c) => codes.find((x) => list.includes(x) && family(x) === family(c)) === c);
 export function title(id: string, items: string[]) {
-  const labels = [
-    ...new Set(items.filter((c) => c !== 'en' || id === base).map((c) => russian[c])),
-  ];
+  const labels = [...new Set(items.filter((c) => c !== 'en' || id === base).map(localized))];
   return labels.join(', ') + (id === 'en-fa' ? ' + English' : '');
 }
 export function details(id: string, items: string[]) {
   const variants =
     items.filter((c) => c !== 'en').length -
-    new Set(items.filter((c) => c !== 'en').map((c) => russian[c])).size;
+    new Set(items.filter((c) => c !== 'en').map(localized)).size;
   if (variants > 0) {
     const number = items.filter((c) => c !== 'en').length;
     return (
       number +
       ' ' +
-      (number < 5 ? 'варианта' : 'вариантов') +
+      (number < 5 ? tr('варианта') : tr('вариантов')) +
       ' · ' +
       items
         .filter((c) => c !== 'en')
@@ -96,8 +114,8 @@ export function details(id: string, items: string[]) {
         .join(', ')
     );
   }
-  if (id === base) return 'Входит в Sona';
-  if (id === 'en-fa') return 'Альтернативная модель для персидского';
-  if (items.includes('en')) return 'Также поддерживает английский';
+  if (id === base) return tr('Входит в Sona');
+  if (id === 'en-fa') return tr('Альтернативная модель для персидского');
+  if (items.includes('en')) return tr('Также поддерживает английский');
   return '';
 }

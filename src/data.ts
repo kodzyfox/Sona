@@ -1,3 +1,4 @@
+import { tr, ui } from './locale.svelte';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
@@ -75,7 +76,7 @@ export const shortcutName = (s: string, mac: boolean) =>
   s
     .split('+')
     .map((k) => {
-      if (k === 'Space') return 'Пробел';
+      if (k === 'Space') return tr('Пробел');
       if (k === 'Super') return mac ? '⌘' : 'Super';
       if (k === 'Alt' && mac) return 'Option';
       return k;
@@ -84,14 +85,18 @@ export const shortcutName = (s: string, mac: boolean) =>
 export const duration = (n: number) =>
   [Math.floor(n / 60), n % 60].map((t) => String(t).padStart(2, '0')).join(':');
 export const clock = (time: number) =>
-  new Date(time * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  new Date(time * 1000).toLocaleTimeString(ui.language, {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
 export const day = (time: number) => {
   const d = new Date(time * 1000),
     now = new Date();
-  if (d.toDateString() === now.toDateString()) return 'Сегодня';
+  if (d.toDateString() === now.toDateString()) return tr('Сегодня');
   now.setDate(now.getDate() - 1);
-  if (d.toDateString() === now.toDateString()) return 'Вчера';
-  return d.toLocaleDateString('ru-RU', { month: 'long', day: 'numeric', year: 'numeric' });
+  if (d.toDateString() === now.toDateString()) return tr('Вчера');
+  return d.toLocaleDateString(ui.language, { month: 'long', day: 'numeric', year: 'numeric' });
 };
 export const snapshot = () => invoke<Snapshot>('snapshot');
 export const subscribe = (cb: (s: Live) => void) => listen<Live>('session', (e) => cb(e.payload));

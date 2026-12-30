@@ -4,7 +4,37 @@ use tauri::{
     tray::TrayIconBuilder,
 };
 
-struct Toggle(MenuItem<tauri::Wry>);
+use std::sync::atomic::{AtomicBool, Ordering};
+struct Toggle(
+    MenuItem<tauri::Wry>,
+    tauri::menu::Menu<tauri::Wry>,
+    AtomicBool,
+);
+
+#[tauri::command]
+pub fn set_ui_language(app: AppHandle, english: bool) -> tauri::Result<()> {
+    let tray = app.state::<Toggle>();
+    tray.2.store(english, Ordering::Relaxed);
+    for (id, ru, en) in [
+        ("open", "Открыть Sona", "Open Sona"),
+        ("preferences", "Настройки…", "Settings…"),
+        ("updates", "Проверить обновления…", "Check for Updates…"),
+        ("quit", "Выйти из Sona", "Quit Sona"),
+    ] {
+        if let Some(tauri::menu::MenuItemKind::MenuItem(item)) = tray.1.get(id) {
+            item.set_text(if english { en } else { ru })?;
+        }
+    }
+    let phase = app
+        .state::<super::AppState>()
+        .control
+        .lock()
+        .unwrap()
+        .live
+        .phase;
+    update(&app, phase);
+    Ok(())
+}
 
 // Transparent, antialiased 2× mask matching the five slanted strokes of Sona.
 // AppKit chooses white or dark ink to match the menu bar and its selection.
@@ -37,6 +67,7 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
         .separator()
         .text("open", "Открыть Sona")
         .text("preferences", "Настройки…")
+        .text("updates", "Проверить обновления…")
         .separator()
         .text("quit", "Выйти из Sona")
         .build()?;
@@ -55,6 +86,11 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
                 use tauri::Emitter;
                 let _ = app.emit_to("main", "show-settings", ());
             }
+            "updates" => {
+                super::show_main(app);
+                use tauri::Emitter;
+                let _ = app.emit_to("main", "check-updates", ());
+            }
             "toggle" => {
                 if super::action(app, "toggle").is_err() {
                     super::show_main(app)
@@ -64,7 +100,7 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
             _ => {}
         })
         .build(app)?;
-    app.manage(Toggle(toggle));
+    app.manage(Toggle(toggle, menu, AtomicBool::new(false)));
     Ok(())
 }
 
@@ -76,7 +112,19 @@ pub fn update(app: &AppHandle, phase: &str) {
         "failed" => ("Диктовка недоступна", false),
         _ => ("Подготовка…", false),
     };
-    let item = &app.state::<Toggle>().0;
+    let tray = app.state::<Toggle>();
+    let item = &tray.0;
+    let label = if tray.2.load(Ordering::Relaxed) {
+        match phase {
+            "idle" => "Start dictation",
+            "starting" | "recording" => "Stop dictation",
+            "importing" | "finishing" => "Transcribing…",
+            "failed" => "Dictation unavailable",
+            _ => "Preparing…",
+        }
+    } else {
+        label
+    };
     let _ = item.set_text(label);
     let _ = item.set_enabled(enabled);
 }
