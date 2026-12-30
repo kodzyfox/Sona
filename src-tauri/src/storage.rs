@@ -8,6 +8,9 @@ use std::path::Path;
 pub struct Preferences {
     pub sounds: bool,
     pub glow: bool,
+    pub eco: bool,
+    pub panel_size: u8,
+    pub panel_alpha: u8,
     pub palette: String,
     pub onboarded: bool,
     pub microphone: String,
@@ -20,6 +23,10 @@ pub struct Preferences {
     pub history: bool,
     pub paste: bool,
     pub clean_text: bool,
+    pub smart_numbers: bool,
+    pub tech_terms: bool,
+    pub denoise: bool,
+    pub engine: String,
     pub voice_layout: bool,
     pub auto_stop: u8,
     pub terms: Vec<Term>,
@@ -30,6 +37,9 @@ impl Default for Preferences {
         Self {
             sounds: true,
             glow: true,
+            eco: false,
+            panel_size: 100,
+            panel_alpha: 100,
             palette: "coral".into(),
             onboarded: false,
             microphone: String::new(),
@@ -47,6 +57,10 @@ impl Default for Preferences {
             history: true,
             paste: true,
             clean_text: true,
+            smart_numbers: false,
+            tech_terms: false,
+            denoise: false,
+            engine: "tinyasr".into(),
             voice_layout: false,
             auto_stop: 0,
             terms: vec![],
@@ -71,6 +85,12 @@ impl Preferences {
         }
     }
     pub fn validate(&self) -> Result<(), String> {
+        if !(80..=110).contains(&self.panel_size) || !(60..=100).contains(&self.panel_alpha) {
+            return Err("Проверь параметры панели.".into());
+        }
+        if self.engine != "tinyasr" && !crate::engines::valid(&self.engine) {
+            return Err("Неизвестная модель".into());
+        }
         if !matches!(self.language.as_str(), "auto" | "mixed")
             && !sona::packs::known(&self.language)
         {
@@ -114,8 +134,11 @@ impl Preferences {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Entry {
+    pinned: bool,
+    favorite: bool,
+    source: String,
     id: i64,
     time: i64,
     language: String,
@@ -143,6 +166,24 @@ impl Store {
             c.execute("ALTER TABLE history ADD COLUMN original TEXT", [])
                 .map_err(err)?;
         }
+        for (name, definition) in [
+            ("pinned", "INTEGER NOT NULL DEFAULT 0"),
+            ("favorite", "INTEGER NOT NULL DEFAULT 0"),
+            ("source", "TEXT NOT NULL DEFAULT ''"),
+        ] {
+            if !c
+                .prepare("SELECT * FROM history")
+                .map_err(err)?
+                .column_names()
+                .contains(&name)
+            {
+                c.execute(
+                    &format!("ALTER TABLE history ADD COLUMN {name} {definition}"),
+                    [],
+                )
+                .map_err(err)?;
+            }
+        }
         Ok(Self(c))
     }
     pub fn load(&self) -> Result<Preferences, String> {
@@ -165,6 +206,7 @@ impl Store {
             .map_err(err)?;
         Ok(())
     }
+    #[cfg(test)]
     pub fn record(
         &self,
         lang: &str,
@@ -172,10 +214,20 @@ impl Store {
         text: &str,
         original: Option<&str>,
     ) -> Result<(), String> {
+        self.record_from(lang, duration, text, original, "")
+    }
+    pub fn record_from(
+        &self,
+        lang: &str,
+        duration: u64,
+        text: &str,
+        original: Option<&str>,
+        source: &str,
+    ) -> Result<(), String> {
         self.0
             .execute(
-                "INSERT INTO history(language,duration,content,original) VALUES (?1,?2,?3,?4)",
-                params![lang, duration, text, original],
+                "INSERT INTO history(language,duration,content,original,source) VALUES (?1,?2,?3,?4,?5)",
+                params![lang, duration, text, original,source],
             )
             .map_err(err)?;
         Ok(())
@@ -184,7 +236,7 @@ impl Store {
         let mut query = self
             .0
             .prepare(
-                "SELECT id, created, language, duration, content, original FROM history ORDER BY id DESC",
+                "SELECT id, created, language, duration, content, original,pinned,favorite,source FROM history ORDER BY id DESC",
             )
             .map_err(err)?;
         let rows = query
@@ -196,6 +248,9 @@ impl Store {
                     duration: r.get(3)?,
                     text: r.get(4)?,
                     original: r.get(5)?,
+                    pinned: r.get(6)?,
+                    favorite: r.get(7)?,
+                    source: r.get(8)?,
                 })
             })
             .map_err(err)?;
@@ -215,6 +270,23 @@ impl Store {
         if count == 0 {
             return Err("Диктовка уже удалена.".into());
         }
+        Ok(())
+    }
+    pub fn restore(&self, e: Entry) -> Result<(), String> {
+        self.0.execute("INSERT INTO history(id,created,language,duration,content,original,pinned,favorite,source) VALUES (?,?,?,?,?,?,?,?,?)",params![e.id,e.time,e.language,e.duration,e.text,e.original,e.pinned,e.favorite,e.source]).map_err(err)?;
+        Ok(())
+    }
+    pub fn mark(&self, id: i64, pin: bool) -> Result<(), String> {
+        self.0
+            .execute(
+                if pin {
+                    "UPDATE history SET pinned=NOT pinned WHERE id=?"
+                } else {
+                    "UPDATE history SET favorite=NOT favorite WHERE id=?"
+                },
+                [id],
+            )
+            .map_err(err)?;
         Ok(())
     }
     pub fn delete(&self, id: Option<i64>) -> Result<(), String> {
@@ -318,4 +390,19 @@ fn platform_shortcut_default_preserves_saved_preferences() {
         serde_json::from_str(r#"{"shortcut":"Ctrl+Shift+Space","hold":false}"#).unwrap();
     assert_eq!(saved.shortcut, "Ctrl+Shift+Space");
     assert!(!saved.hold);
+}
+
+#[test]
+fn undo_keeps_metadata() {
+    let store = Store::initialize(Connection::open_in_memory().unwrap()).unwrap();
+    store
+        .record_from("en", 8, "Hello", Some("Um, hello"), "Safari")
+        .unwrap();
+    store.mark(1, true).unwrap();
+    store.mark(1, false).unwrap();
+    let e = store.history().unwrap().pop().unwrap();
+    store.delete(Some(1)).unwrap();
+    store.restore(e).unwrap();
+    let e = store.history().unwrap().pop().unwrap();
+    assert!(e.pinned && e.favorite && e.source == "Safari" && e.original.is_some());
 }

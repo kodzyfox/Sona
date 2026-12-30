@@ -9,9 +9,36 @@ pub struct Pending(Mutex<Option<Update>>);
 fn allowed(url: &tauri::Url) -> bool {
     url.scheme() == "https"
         && url.host_str() == Some("github.com")
-        && url
-            .path()
-            .starts_with("/kodzyfox/Sona/releases/download/")
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.path().starts_with("/kodzyfox/Sona/releases/download/")
+}
+
+fn compatible(package: &str, filename: &str) -> bool {
+    match package {
+        "deb" => filename.ends_with(".deb"),
+        "appimage" => filename.ends_with(".AppImage"),
+        "app" => filename.ends_with(".app.tar.gz"),
+        "nsis" => filename.ends_with(".exe"),
+        _ => false,
+    }
+}
+
+fn current_package() -> &'static str {
+    #[cfg(target_os = "linux")]
+    {
+        use tauri::utils::{config::BundleType, platform::bundle_type};
+        return match bundle_type() {
+            Some(BundleType::Deb) => "deb",
+            Some(BundleType::AppImage) => "appimage",
+            _ => "unknown",
+        };
+    }
+    #[cfg(target_os = "macos")]
+    return "app";
+    #[cfg(windows)]
+    return "nsis";
 }
 
 fn no_releases_yet() -> bool {
@@ -70,6 +97,11 @@ pub async fn check_update(window: WebviewWindow) -> Result<Option<String>, &'sta
         && (!allowed(&update.download_url) || update.signature.trim().is_empty())
     {
         return Err("invalid");
+    }
+    if let Some(update) = &result
+        && !compatible(current_package(), update.download_url.path())
+    {
+        return Err("platform");
     }
     let version = result.as_ref().map(|u| u.version.clone());
     *window.state::<Pending>().0.lock().unwrap() = result;
@@ -143,7 +175,24 @@ fn restrict_assets_to_release_repository() {
         (valid.replace("https:", "http:"), false),
         (valid.replace("github.com", "github.com.example.org"), false),
         (valid.replace("kodzyfox", "other"), false),
+        (valid.replace("github.com", "github.com:9090"), false),
     ] {
         assert_eq!(allowed(&url.parse().unwrap()), expected);
     }
+}
+
+#[test]
+fn match_installer_to_installed_package() {
+    let formats = [
+        ("app", "Sona.app.tar.gz"),
+        ("nsis", "Sona.exe"),
+        ("deb", "sona.deb"),
+        ("appimage", "Sona.AppImage"),
+    ];
+    for (installed, _) in formats {
+        for (target, name) in formats {
+            assert_eq!(compatible(installed, name), installed == target);
+        }
+    }
+    assert!(!compatible("unknown", "Sona.AppImage"));
 }

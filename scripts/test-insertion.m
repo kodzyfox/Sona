@@ -15,6 +15,8 @@ static NSString *bundleID = @"com.brave.Browser";
 @interface TestApplication : NSObject
 @end
 @implementation TestApplication
++ (TestApplication *)currentApplication { return [TestApplication new]; }
+- (NSApplicationActivationPolicy)activationPolicy { return NSApplicationActivationPolicyRegular; }
 + (TestApplication *)runningApplicationWithProcessIdentifier:(int)pid {return [TestApplication new];}
 - (NSString *)bundleIdentifier { return bundleID; }
 @end
@@ -37,6 +39,7 @@ static CFStringRef role;
 @interface TestWorkspace : NSObject
 @end
 @implementation TestWorkspace
+- (NSURL *)URLForApplicationWithBundleIdentifier:(NSString *)bundle {return nil;}
 + (TestWorkspace *)sharedWorkspace { return [TestWorkspace new]; }
 - (TestWorkspace *)frontmostApplication { return self; }
 - (int)processIdentifier { return front; }
@@ -121,12 +124,24 @@ int main(void) {
         // Even when AXSelectedText claims to be writable, Brave must use Paste.
         assert(ATTEMPT() == UsePaste && writes == 0);
         menuEnabled = YES;
-        assert(sona_paste(123,saved) && presses == 1 && posts == 0);
+        assert(sona_paste(123,saved,revision) && presses == 1 && posts == 0);
         presses = 0;
         menuEnabled = NO;
-        bundleID = @"org.telegram.desktop";
-        assert(ATTEMPT() == Inserted);
-        assert([written isEqualToString:[NSString stringWithUTF8String:text]]);
+        for (NSString *bundle in @[@"com.google.Chrome", @"com.apple.Safari", @"com.hnc.Discord", @"com.microsoft.VSCode"]) {
+            bundleID = bundle;
+            assert(ATTEMPT() == UsePaste && writes == 0);
+            menuEnabled = YES;
+            assert(sona_paste(123,saved,revision) && presses == 1);
+            menuEnabled = NO;
+            presses = 0;
+        }
+        for (NSString *bundle in @[@"com.microsoft.Word", @"ru.keepcoder.Telegram", @"com.tdesktop.Telegram"]) {
+            bundleID = bundle;
+            written = nil;
+            writes = 0;
+            assert(ATTEMPT() == Inserted && writes == 1);
+            assert([written isEqualToString:[NSString stringWithUTF8String:text]]);
+        }
         front = 456;
         assert(ATTEMPT() == FocusChanged);
         front = 123;
@@ -144,21 +159,21 @@ int main(void) {
         testWritable = NO;
         assert(ATTEMPT() == UsePaste);
         changeClipboard = YES;
-        assert(!sona_paste(123,saved) && posts == 0);
+        assert(!sona_paste(123,saved,revision) && posts == 0);
         changeClipboard = NO;
-        assert(sona_paste(123,saved) && posts == 2);
+        assert(sona_paste(123,saved,revision) && posts == 2);
         role = kAXButtonRole;
         assert(ATTEMPT() == NotEditor);
         role = kAXGroupRole;
         assert(ATTEMPT() == MenuOnly);
-        assert(!sona_paste(123,saved) && posts == 2);
+        assert(!sona_paste(123,saved,revision) && posts == 2);
         menuEnabled = YES;
-        assert(sona_paste(123,saved) && presses == 1 && posts == 2);
+        assert(sona_paste(123,saved,revision) && presses == 1 && posts == 2);
         role = kAXTextAreaRole;
         checkResult = kAXErrorNotImplemented;
         assert(ATTEMPT() == UsePaste);
         pressResult = kAXErrorCannotComplete;
-        assert(!sona_paste(123,saved) && presses == 2 && posts == 2);
+        assert(!sona_paste(123,saved,revision) && presses == 2 && posts == 2);
         checkResult = kAXErrorAPIDisabled;
         assert(ATTEMPT() == AccessDenied);
         checkResult = kAXErrorSuccess;

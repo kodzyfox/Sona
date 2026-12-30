@@ -13,7 +13,9 @@ async function test() {
   assert(process.argv.includes('--replace-clipboard'), 'Pass --replace-clipboard to run this test');
   const app = path.resolve(process.argv[2]);
   const server = await chromium.launchServer({
-    executablePath: '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+    executablePath: process.argv.includes('--chrome')
+      ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+      : '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
     headless: false,
     args: ['--no-first-run', '--disable-background-networking'],
   });

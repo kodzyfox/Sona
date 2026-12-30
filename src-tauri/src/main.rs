@@ -1,6 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod audio;
+mod engines;
 mod platform;
+mod recognizer;
+mod runtime;
 mod shortcut;
 mod status;
 mod storage;
@@ -30,8 +33,13 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 #[serde(rename_all = "camelCase")]
 struct Live {
     glow: bool,
+    start_ms: u64,
+    finish_ms: u64,
+    used_model: String,
     palette: String,
     trial: bool,
+    recovered: bool,
+    failure: Option<String>,
     phase: &'static str,
     text: String,
     original: Option<String>,
@@ -51,11 +59,13 @@ struct Control {
     shortcut_error: String,
 }
 struct Job {
+    source: String,
     trial: bool,
     prefs: Preferences,
     file: Option<Vec<u8>>,
     hold: bool,
-    target: Option<platform::Target>,
+    target: Option<Receiver<platform::Target>>,
+    requested: Instant,
     stop: Receiver<bool>,
     external: bool,
     serial: u64,
@@ -130,6 +140,33 @@ fn ui_ready(app: AppHandle, window: tauri::WebviewWindow, component: String) {
                     && c.live.note == "Речь не распознана"
                 {
                     drop(c);
+                    if std::env::args().any(|a| a == "--measure-idle") {
+                        println!("Background idle");
+                        std::thread::sleep(Duration::from_secs(16));
+                        // Exercise the same lazy reload path used by a cold dictation.
+                        let before = state.control.lock().unwrap().live.serial;
+                        if dispatch(&app, "import", Some(vec![0; BYTES_PER_SECOND])).is_err() {
+                            app.exit(2);
+                            return;
+                        }
+                        for _ in 0..150 {
+                            std::thread::sleep(Duration::from_millis(20));
+                            let c = state.control.lock().unwrap();
+                            if c.live.serial > before && c.live.phase == "idle" {
+                                break;
+                            }
+                        }
+                        let c = state.control.lock().unwrap();
+                        if c.live.serial <= before
+                            || c.live.phase != "idle"
+                            || c.live.note != "Речь не распознана"
+                        {
+                            eprintln!("Cold restart failed");
+                            app.exit(2);
+                            return;
+                        }
+                        println!("Cold restart passed");
+                    }
                     show_main(&app);
                     if window.is_visible().unwrap() && dock_matches(true) {
                         println!(
@@ -158,6 +195,7 @@ struct AppState {
 #[serde(rename_all = "camelCase")]
 struct Snapshot {
     installed: BTreeMap<String, u64>,
+    engines: Vec<&'static str>,
     prefs: Preferences,
     self_test: bool,
     live: Live,
@@ -165,6 +203,7 @@ struct Snapshot {
     access: bool,
     full_access: bool,
     scoped: bool,
+    microphone_status: &'static str,
     shortcut_error: String,
     backup: bool,
     platform: &'static str,
@@ -185,7 +224,19 @@ fn publish(app: &AppHandle, live: Live) {
     if changed {
         status::update(app, live.phase);
     }
-    let _ = app.emit("session", &live);
+    if changed
+        || !live.external
+        || app
+            .get_webview_window("main")
+            .is_some_and(|w| w.is_visible().unwrap_or(true))
+    {
+        let _ = app.emit_to("main", "session", &live);
+    }
+    if live.external && !changed && live.phase == "recording" {
+        let _ = app.emit_to("overlay", "meter", (live.serial, live.seconds, live.level));
+    } else if live.external || app.try_state::<Probe>().is_some() {
+        let _ = app.emit_to("overlay", "session", &live);
+    }
 }
 
 #[tauri::command]
@@ -198,6 +249,7 @@ fn snapshot(app: AppHandle, state: State<AppState>) -> Result<Snapshot, String> 
     let backup = app.try_state::<Probe>().is_none() && shortcut::sync_backup(&app, &prefs.shortcut);
     let c = state.control.lock().unwrap();
     Ok(Snapshot {
+        engines: engines::installed(&state.extras.join("engines")),
         installed,
         backup,
         prefs,
@@ -207,10 +259,32 @@ fn snapshot(app: AppHandle, state: State<AppState>) -> Result<Snapshot, String> 
         access,
         full_access: platform::full_access(),
         scoped: platform::scoped(),
+        microphone_status: platform::microphone_status(),
         shortcut_error: c.shortcut_error.clone(),
         platform: std::env::consts::OS,
         wayland: platform::wayland(),
     })
+}
+
+#[tauri::command]
+async fn install_engine(window: tauri::WebviewWindow, id: String) -> Result<(), String> {
+    if window.label() != "main" || window.try_state::<Probe>().is_some() || !engines::valid(&id) {
+        return Err("Неизвестная модель".into());
+    }
+    let state = window.state::<AppState>();
+    let root = state.extras.join("engines");
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut current = state.download.lock().unwrap();
+        if current.is_some() || state.control.lock().unwrap().updating {
+            return Err("Дождись завершения текущей загрузки.".into());
+        }
+        *current = Some(cancel.clone());
+    }
+    let result =
+        tauri::async_runtime::spawn_blocking(move || engines::install(&root, &id, &cancel)).await;
+    state.download.lock().unwrap().take();
+    result.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -277,6 +351,125 @@ fn remove_from(state: &AppState, id: &str) -> Result<(), String> {
     std::fs::remove_file(trash).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn mark_entry(state: State<AppState>, id: i64, pin: bool) -> Result<(), String> {
+    state.store.lock().unwrap().mark(id, pin)
+}
+#[tauri::command]
+fn restore_entry(state: State<AppState>, entry: Entry) -> Result<(), String> {
+    state.store.lock().unwrap().restore(entry)
+}
+#[tauri::command]
+async fn export_text(app: AppHandle, text: String, markdown: bool) -> Result<String, String> {
+    use std::io::Write;
+    let dir = app.path().download_dir().map_err(|e| e.to_string())?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let name = format!("Sona-{stamp}.{}", if markdown { "md" } else { "txt" });
+    let path = dir.join(&name);
+    let mut file = std::fs::File::create_new(&path).map_err(|e| e.to_string())?;
+    if let Err(e) = file.write_all(text.as_bytes()) {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(e.to_string());
+    }
+    Ok(name)
+}
+#[tauri::command]
+async fn paste_again(
+    window: tauri::WebviewWindow,
+    text: String,
+) -> Result<Option<&'static str>, String> {
+    if window.label() != "main"
+        || window.is_focused().unwrap_or(true)
+        || window
+            .state::<AppState>()
+            .control
+            .lock()
+            .unwrap()
+            .live
+            .phase
+            != "idle"
+    {
+        return Err("Переключись в другое приложение".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let target = platform::target();
+        platform::deliver(
+            &window.state::<platform::ClipboardState>(),
+            target.as_ref(),
+            true,
+            &text,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn engine_sizes(state: State<'_, AppState>) -> Result<BTreeMap<String, u64>, String> {
+    let root = state.extras.join("engines");
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut sizes = BTreeMap::new();
+        for id in engines::KINDS {
+            sizes.insert(id.to_owned(), engines::size(&root.join(id)));
+        }
+        sizes.insert("ram".into(), platform::ram_mb());
+        sizes
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn remove_engine(state: State<AppState>, id: String) -> Result<(), String> {
+    if !engines::valid(&id) {
+        return Err("Неизвестная модель".into());
+    }
+    let download = state.download.lock().unwrap();
+    let store = state.store.lock().unwrap();
+    if download.is_some()
+        || store.load()?.engine == id
+        || state.control.lock().unwrap().live.phase != "idle"
+    {
+        return Err("Сначала выбери другую модель.".into());
+    }
+    std::fs::remove_dir_all(state.extras.join("engines").join(id)).map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn reset_panel(state: State<AppState>) -> Result<(), String> {
+    let path = state.extras.join("panel.json");
+    if path.exists() {
+        std::fs::remove_file(path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+#[tauri::command]
+fn drag_panel(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "overlay" {
+        return Err("overlay".into());
+    }
+    window.start_dragging().map_err(|e| e.to_string())?;
+    // Some window managers complete the move asynchronously.
+    std::thread::spawn(move || {
+        let mut last = None;
+        for _ in 0..100 {
+            std::thread::sleep(Duration::from_millis(100));
+            if !window.is_visible().unwrap_or(false) {
+                break;
+            }
+            if let Ok(p) = window.outer_position()
+                && last != Some(p)
+            {
+                let root = &window.state::<AppState>().extras;
+                let _ = std::fs::create_dir_all(root);
+                let _ = std::fs::write(root.join("panel.json"), format!("[{},{}]", p.x, p.y));
+                last = Some(p);
+            }
+        }
+    });
+    Ok(())
+}
 #[tauri::command]
 fn history(state: State<AppState>) -> Result<Vec<Entry>, String> {
     state.store.lock().unwrap().history()
@@ -385,10 +578,27 @@ fn request_access(window: tauri::WebviewWindow, all: bool) -> Result<i32, String
 }
 
 #[tauri::command]
-fn open_access() -> Result<(), String> {
+fn editor_status(window: tauri::WebviewWindow) -> Vec<(&'static str, bool)> {
+    if window.label() != "main" {
+        return vec![];
+    }
+    #[cfg(target_os = "macos")]
+    return platform::editor_status();
+    #[cfg(not(target_os = "macos"))]
+    vec![]
+}
+
+#[tauri::command]
+fn open_access(microphone: Option<bool>) -> Result<(), String> {
+    #[cfg(not(target_os = "macos"))]
+    let _ = microphone;
     #[cfg(target_os = "macos")]
     std::process::Command::new("/usr/bin/open")
-        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+        .arg(if microphone.unwrap_or(false) {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+        } else {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+        })
         .spawn()
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -423,6 +633,19 @@ fn show_overlay(app: &AppHandle) {
             let y = work.position.y + work.size.height as i32
                 - size.height as i32
                 - (5. * scale) as i32;
+            let saved = std::fs::read(app.state::<AppState>().extras.join("panel.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice::<(i32, i32)>(&b).ok());
+            let (x, y) = saved
+                .filter(|&(a, b)| {
+                    a >= work.position.x
+                        && b >= work.position.y
+                        && a.saturating_add(size.width as i32)
+                            <= work.position.x + work.size.width as i32
+                        && b.saturating_add(size.height as i32)
+                            <= work.position.y + work.size.height as i32
+                })
+                .unwrap_or((x, y));
             let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
         }
         #[cfg(target_os = "macos")]
@@ -456,8 +679,14 @@ fn dispatch(app: &AppHandle, cmd: &str, file: Option<Vec<u8>>) -> Result<(), Str
     let Some(state) = app.try_state::<AppState>() else {
         return Ok(());
     };
-    let store = state.store.lock().unwrap();
-    let mut prefs = store.load()?;
+    let requested = Instant::now();
+    // Stop signals must never wait behind SQLite or a pack scan. Start takes
+    // the store lock first, consistently with preference/pack changes.
+    let store = if matches!(cmd, "stop" | "release" | "cancel") {
+        None
+    } else {
+        Some(state.store.lock().unwrap())
+    };
     let mut c = state.control.lock().unwrap();
     if c.updating {
         return Err("Устанавливается обновление.".into());
@@ -489,16 +718,19 @@ fn dispatch(app: &AppHandle, cmd: &str, file: Option<Vec<u8>>) -> Result<(), Str
     if c.live.phase != "idle" {
         return Err("Распознавание пока недоступно".into());
     }
-    let codes = packs::available(&packs::installed(&state.extras));
-    prefs.reconcile(&codes);
-    if prefs.auto_languages.is_empty() {
-        prefs.auto_languages = packs::default_candidates(codes);
+    let mut prefs = store.as_ref().ok_or("Неизвестная команда")?.load()?;
+    if !matches!(prefs.language.as_str(), "ru" | "en" | "uk") {
+        let codes = packs::available(&packs::installed(&state.extras));
+        prefs.reconcile(&codes);
+        if prefs.auto_languages.is_empty() {
+            prefs.auto_languages = packs::default_candidates(codes);
+        }
     }
     drop(store);
     let by_key = matches!(cmd, "press" | "toggle");
     let (end, stop) = bounded(1);
     c.stop = Some(end);
-    let hold = cmd == "press" && (prefs.hold || prefs.shortcut == "Fn");
+    let hold = cmd == "press" && (prefs.hold || shortcut::hold_only(&prefs.shortcut));
     let trial = cmd == "trial";
     c.hold = hold;
     let serial = c.live.serial + 1;
@@ -524,11 +756,7 @@ fn dispatch(app: &AppHandle, cmd: &str, file: Option<Vec<u8>>) -> Result<(), Str
         && !app
             .get_webview_window("main")
             .is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
-    let target = if external && prefs.paste {
-        platform::target()
-    } else {
-        None
-    };
+    let target = (external && prefs.paste).then(platform::prepare_target);
     publish(
         app,
         Live {
@@ -543,16 +771,31 @@ fn dispatch(app: &AppHandle, cmd: &str, file: Option<Vec<u8>>) -> Result<(), Str
         },
     );
     if external {
+        let _ = app.emit_to(
+            "overlay",
+            "panel-style",
+            (prefs.panel_size, prefs.panel_alpha),
+        );
         show_overlay(app);
     }
     state
         .queue
         .try_send(Job {
+            source: if !prefs.history {
+                String::new()
+            } else if file.is_some() {
+                "Audio".into()
+            } else if external {
+                platform::source_name()
+            } else {
+                "Sona".into()
+            },
             trial,
             prefs,
             hold,
             file,
             target,
+            requested,
             stop,
             external,
             serial,
@@ -597,19 +840,26 @@ fn begin<'a>(
     } else {
         &prefs.auto_languages
     };
-    engine.begin_with(
+    engine.begin_processed(
         rate,
         &prefs.language,
         prefs.terms.clone(),
         candidates.clone(),
+        sona::Processing {
+            smart_numbers: prefs.smart_numbers,
+            tech_terms: prefs.tech_terms,
+            denoise: prefs.denoise,
+            second_pass: prefs.engine != "tinyasr"
+                && matches!(prefs.language.as_str(), "ru" | "en" | "uk" | "auto"),
+        },
     )
 }
 fn capture<'a>(
     app: &AppHandle,
-    engine: &'a Engine,
+    activate: impl FnOnce() -> Result<&'a mut recognizer::Worker, String>,
     job: &Job,
     live: &mut Live,
-) -> Result<Option<sona::Dictation<'a>>, String> {
+) -> Result<Option<recognizer::Session<'a>>, String> {
     if !platform::microphone() {
         return Err(
             "Разреши Sona доступ к микрофону в настройках конфиденциальности macOS.".into(),
@@ -619,8 +869,9 @@ fn capture<'a>(
         return Ok(None);
     }
     let mic = audio::Capture::open(&job.prefs.microphone)?;
-    let mut session = begin(engine, mic.rate, &job.prefs)?;
+    // Buffer the first syllables in the bounded audio queue while waking TinyASR.
     mic.start()?;
+    live.start_ms = job.requested.elapsed().as_millis() as u64;
     let end_cue = EndCue(job.prefs.sounds);
     if job.prefs.sounds {
         audio::cue(true);
@@ -628,14 +879,18 @@ fn capture<'a>(
     live.phase = "recording";
     publish(app, live.clone());
     let start = Instant::now();
+    let mut clock = audio::Continuity::new();
+    let mut session = activate()?.start(mic.rate, &job.prefs)?;
     let mut updated = Instant::now();
     let mut last_audio = Instant::now();
     let mut energy = 0f32;
     let mut count = 0usize;
     loop {
+        clock.check(std::time::SystemTime::now())?;
         select_biased! {
             recv(job.stop) -> cancel => {
                 if cancel.unwrap_or(true) {return Ok(None);}
+                clock.check(std::time::SystemTime::now())?;
                 break;
             },
             recv(mic.errors) -> error => return Err(error.unwrap_or_else(|_|"Микрофон недоступен".into())),
@@ -644,18 +899,17 @@ fn capture<'a>(
                 last_audio=Instant::now();
                 energy += samples.iter().map(|x|x*x).sum::<f32>();
                 count += samples.len();
-                let text=session.push(&samples)?;
+                session.push(&samples,&mut live.text)?;
                 if updated.elapsed() >= Duration::from_millis(36) {
                     let rms = (energy / count.max(1) as f32).sqrt();
                     live.level=((rms - 0.002).max(0.) * 10.).min(1.);
                     energy=0.;
                     count=0;
                     live.seconds=start.elapsed().as_secs();
-                    live.text=text.to_owned();
                     publish(app,live.clone());
                     updated=Instant::now();
                 }
-                if !job.hold && session.should_stop(job.prefs.auto_stop) {
+                if !job.hold && session.stop {
                     break;
                 }
             },
@@ -667,25 +921,27 @@ fn capture<'a>(
             break;
         }
     }
+    let stopping = Instant::now();
+    let tail_frames = mic.drain()?;
     live.phase = "finishing";
     live.seconds = start.elapsed().as_secs().max(1);
     publish(app, live.clone());
-    let tail_frames = mic.drain();
     drop(end_cue);
     for tail in tail_frames {
-        session.push(&tail)?;
+        session.push(&tail, &mut live.text)?;
     }
+    live.finish_ms = stopping.elapsed().as_millis() as u64;
     Ok(Some(session))
 }
 
 fn import_file<'a>(
     app: &AppHandle,
-    engine: &'a Engine,
+    engine: &'a mut recognizer::Worker,
     job: &Job,
     live: &mut Live,
     bytes: &[u8],
-) -> Result<Option<sona::Dictation<'a>>, String> {
-    let mut session = begin(engine, 16000, &job.prefs)?;
+) -> Result<Option<recognizer::Session<'a>>, String> {
+    let mut session = engine.start(16000, &job.prefs)?;
     live.phase = "importing";
     live.total = bytes.len().div_ceil(BYTES_PER_SECOND) as u64;
     let mut processed = 0;
@@ -700,11 +956,10 @@ fn import_file<'a>(
             .iter()
             .map(|b| i16::from_le_bytes(*b) as f32 / 32768.)
             .collect();
-        let text = session.push(&samples)?;
+        session.push(&samples, &mut live.text)?;
         processed += chunk.len();
         if updated.elapsed() >= Duration::from_millis(100) {
             live.seconds = (processed / BYTES_PER_SECOND) as u64;
-            live.text = text.to_owned();
             publish(app, live.clone());
             updated = Instant::now();
         }
@@ -718,38 +973,58 @@ fn import_file<'a>(
     Ok(Some(session))
 }
 
-fn record_loop(app: &AppHandle, engine: &Engine, job: &Job, live: &mut Live) -> Result<(), String> {
+fn record_loop<'a>(
+    app: &AppHandle,
+    activate: impl FnOnce() -> Result<&'a mut recognizer::Worker, String>,
+    job: &Job,
+    live: &mut Live,
+) -> Result<(), String> {
     let session = match &job.file {
-        Some(bytes) => import_file(app, engine, job, live, bytes)?,
-        None => capture(app, engine, job, live)?,
+        Some(bytes) => import_file(app, activate()?, job, live, bytes)?,
+        None => capture(app, activate, job, live)?,
     };
     let Some(session) = session else {
         live.text.clear();
         return Ok(());
     };
-    let result = session.finish_with(job.prefs.clean_text, job.prefs.voice_layout)?;
-    live.text = result.text;
-    live.original = result.original;
-    if live.text.is_empty() {
-        live.note = "Речь не распознана".into();
+    let finish_start = Instant::now();
+    let recognizer::ResultText {
+        transcript: result,
+        used_model,
+        fallback,
+    } = session.finish()?;
+    live.used_model = used_model;
+    live.finish_ms += finish_start.elapsed().as_millis() as u64;
+    if result.text.trim().is_empty() {
+        recover(live, "Речь не распознана".into());
         return Ok(());
     }
+    live.text = result.text;
+    live.original = result.original;
     let mut warnings = Vec::new();
+    if fallback {
+        warnings.push("Модель недоступна. Использован TinyASR".to_owned());
+    }
     if job.prefs.history
         && !job.trial
-        && let Err(e) = app.state::<AppState>().store.lock().unwrap().record(
+        && let Err(e) = app.state::<AppState>().store.lock().unwrap().record_from(
             &result.language,
             live.seconds,
             &live.text,
             live.original.as_deref(),
+            &job.source,
         )
     {
         warnings.push(format!("Не удалось сохранить запись. {e}"));
     }
     if job.external {
+        let target = job
+            .target
+            .as_ref()
+            .and_then(|pending| pending.recv_timeout(Duration::from_millis(180)).ok());
         match platform::deliver(
             &app.state::<platform::ClipboardState>(),
-            job.target.as_ref(),
+            target.as_ref(),
             job.prefs.paste,
             &live.text,
         ) {
@@ -760,6 +1035,38 @@ fn record_loop(app: &AppHandle, engine: &Engine, job: &Job, live: &mut Live) -> 
     }
     live.note = warnings.join(" ");
     Ok(())
+}
+
+// Do not insert, copy or persist unconfirmed text. The user can rescue
+// the draft in the main window until the next dictation.
+fn recover(live: &mut Live, error: String) {
+    if live.trial || live.text.trim().is_empty() {
+        live.text.clear();
+        live.note = error;
+    } else {
+        live.recovered = true;
+        live.note = "Запись прервана. Черновик в Sona".into();
+        live.failure = Some(error);
+    }
+}
+
+#[test]
+fn recovery_preserves_only_non_trial_drafts() {
+    for (trial, text, keep) in [
+        (false, "words", true),
+        (false, " ", false),
+        (true, "words", false),
+    ] {
+        let mut live = Live {
+            trial,
+            text: text.into(),
+            ..Live::default()
+        };
+        recover(&mut live, "error".into());
+        assert_eq!(live.recovered, keep);
+        assert_eq!(live.text, if keep { text } else { "" });
+        assert_eq!(live.failure.is_some(), keep);
+    }
 }
 
 fn worker(app: AppHandle, jobs: Receiver<Job>) {
@@ -784,18 +1091,30 @@ fn worker(app: AppHandle, jobs: Receiver<Job>) {
             }
         }
     };
-    let engine = match Engine::with_packs(&directory, &app.state::<AppState>().extras) {
-        Ok(engine) => engine,
-        Err(e) => {
-            publish(
-                &app,
-                Live {
-                    phase: "failed",
-                    note: format!("Не удалось загрузить TinyASR. {e}"),
-                    ..Live::default()
-                },
-            );
-            return;
+    let load = || {
+        let process = recognizer::Worker::spawn(&directory, &app.state::<AppState>().extras)?;
+        if app.try_state::<Probe>().is_some() {
+            println!("TinyASR worker {}", process.id());
+        }
+        Ok::<_, String>(process)
+    };
+    let hidden = std::env::args().any(|a| a == "--hidden");
+    let mut engine = if hidden {
+        None
+    } else {
+        match load() {
+            Ok(engine) => Some(engine),
+            Err(e) => {
+                publish(
+                    &app,
+                    Live {
+                        phase: "failed",
+                        note: e,
+                        ..Live::default()
+                    },
+                );
+                return;
+            }
         }
     };
     publish(
@@ -805,12 +1124,36 @@ fn worker(app: AppHandle, jobs: Receiver<Job>) {
             ..Live::default()
         },
     );
+    let mut last = Instant::now();
     loop {
-        let job = match jobs.recv_timeout(Duration::from_secs(90)) {
+        let job = match jobs.recv_timeout(Duration::from_secs(if engine.is_none() {
+            3600
+        } else if app.try_state::<Probe>().is_some() {
+            2
+        } else {
+            10
+        })) {
             Ok(job) => job,
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
-                engine.unload_extra();
+                if engine.is_some() {
+                    let state = app.state::<AppState>();
+                    let eco = state.store.lock().unwrap().load().is_ok_and(|p| p.eco);
+                    let timeout = if app.try_state::<Probe>().is_some() {
+                        2
+                    } else if eco {
+                        10
+                    } else {
+                        60
+                    };
+                    if last.elapsed() >= Duration::from_secs(timeout) {
+                        engine.take();
+                        if app.try_state::<Probe>().is_some() {
+                            println!("TinyASR unloaded");
+                        }
+                        let _ = app.emit_to("main", "model-sleep", true);
+                    }
+                }
                 continue;
             }
         };
@@ -822,10 +1165,29 @@ fn worker(app: AppHandle, jobs: Receiver<Job>) {
             serial: job.serial,
             ..Live::default()
         };
-        if let Err(e) = record_loop(&app, &engine, &job, &mut live) {
-            live.note = e;
-            live.text.clear();
+        // An idle helper may have exited (e.g. system memory pressure).
+        if engine.as_mut().is_some_and(|worker| !worker.running()) {
+            engine.take();
         }
+        let slot = &mut engine;
+        let handle = &app;
+        let factory = &load;
+        let activate = move || {
+            let slot = slot;
+            if slot.is_none() {
+                *slot = Some(factory()?);
+                let _ = handle.emit_to("main", "model-sleep", false);
+            }
+            Ok(slot.as_mut().unwrap())
+        };
+        if let Err(e) = record_loop(&app, activate, &job, &mut live) {
+            recover(&mut live, e);
+        }
+        if engine.as_ref().is_some_and(|e| !e.reusable()) {
+            engine.take();
+            let _ = app.emit_to("main", "model-sleep", true);
+        }
+        last = Instant::now();
         live.phase = "idle";
         live.level = 0.;
         let show_note = !live.note.is_empty();
@@ -873,6 +1235,13 @@ fn shortcuts_parse_and_repeat_terms_are_rejected() {
 }
 
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("--asr-worker")) {
+        if let (Some(models), Some(extra)) = (args.next(), args.next()) {
+            let _ = recognizer::serve(models.as_ref(), extra.as_ref());
+        }
+        return;
+    }
     #[cfg(target_os = "macos")]
     if std::env::args().nth(1).as_deref() == Some("--test-brave-paste") {
         let pid = std::env::args()
@@ -902,6 +1271,9 @@ fn main() {
             platform::scoped(),
             platform::full_access()
         );
+        for (name, allowed) in platform::editor_status() {
+            println!("{name}: {allowed}");
+        }
         return;
     }
     let probe = std::env::args().any(|a| a == "--self-test");
@@ -941,7 +1313,13 @@ fn main() {
                 app.manage(Probe(std::sync::atomic::AtomicU8::new(0)));
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_secs(14));
+                    std::thread::sleep(Duration::from_secs(
+                        if std::env::args().any(|a| a == "--measure-idle") {
+                            40
+                        } else {
+                            14
+                        },
+                    ));
                     eprintln!("Sona self-test timed out");
                     handle.exit(2);
                 });
@@ -982,7 +1360,7 @@ fn main() {
                 }),
                 queue,
             });
-            app.manage(platform::ClipboardState(Mutex::new(None)));
+            app.manage(platform::ClipboardState::default());
             status::setup(app)?;
             if !probe {
                 shortcut::sync_backup(app.handle(), &prefs.shortcut);
@@ -1029,6 +1407,15 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             snapshot,
+            mark_entry,
+            restore_entry,
+            export_text,
+            paste_again,
+            engine_sizes,
+            remove_engine,
+            reset_panel,
+            drag_panel,
+            install_engine,
             install_pack,
             cancel_pack,
             remove_pack,
@@ -1047,6 +1434,7 @@ fn main() {
             delete_entry,
             copy_text,
             request_access,
+            editor_status,
             open_access
         ])
         .build(tauri::generate_context!())

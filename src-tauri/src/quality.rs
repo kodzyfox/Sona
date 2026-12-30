@@ -74,6 +74,11 @@ fn disfluencies(line: &str) -> String {
         let skip = if !literal && HESITATION.is_match(words[i]) {
             1
         } else if keys[i] == "ну"
+            && words[i].ends_with(',')
+            && words.get(i + 1).is_some_and(|s| HESITATION.is_match(s))
+        {
+            1
+        } else if keys[i] == "ну"
             && words.get(i + 1) == Some(&"вот,")
             && words.get(i + 2).is_some_and(|s| HESITATION.is_match(s))
         {
@@ -132,10 +137,10 @@ fn disfluencies(line: &str) -> String {
 // Restrict question repair to short, self-contained constructions. A clause
 // like "Когда будет время, позвони." remains a statement.
 static QUESTION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(^|[.!?]\s+)((?:когда (?:тебе|вам|нам) (?:будет )?удобно|как (?:у (?:тебя|вас) )?дела|(?:сколько|который) (?:сейчас )?(?:времени|час)|коли (?:тобі|вам) зручно|how are you|what time is it))\.($|\s)").unwrap()
+    Regex::new(r"(?i)(^|[.!?]\s+)((?:когда (?:тебе|вам|нам) (?:будет )?удобно|как (?:у (?:тебя|вас) )?дела|как (?:ты|вы)|что нового|ты (?:здесь|дома|на связи)|во сколько (?:встреча|созвон|начинаем)|когда (?:встреча|начинаем)|где ты|what time is (?:the meeting|our call)|are you (?:there|free|ready)|(?:сколько|который) (?:сейчас )?(?:времени|час)|коли (?:тобі|вам) зручно|how are you|what time is it))\.($|\s)").unwrap()
 });
 
-const HOURS: [&str; 13] = [
+pub(super) const HOURS: [&str; 13] = [
     "ноль",
     "час",
     "два",
@@ -242,7 +247,10 @@ pub(super) fn format(text: &str, clean: bool, commands: bool) -> String {
                 value = layout(&value);
             }
             if clean {
-                value = QUESTION.replace_all(&value, "$1$2?$3").into_owned();
+                // Adjacent questions share a boundary.
+                for _ in 0..2 {
+                    value = QUESTION.replace_all(&value, "$1$2?$3").into_owned();
+                }
             }
             value
         })
@@ -254,6 +262,17 @@ pub(super) fn format(text: &str, clean: bool, commands: bool) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn adjacent_questions_and_compound_hesitations() {
+        assert_eq!(
+            format("Ну, эм, во сколько встреча. Ты дома.", true, false),
+            "Во сколько встреча? Ты дома?"
+        );
+        assert_eq!(
+            format("Когда начинаем ремонт, будет шумно.", true, false),
+            "Когда начинаем ремонт, будет шумно."
+        );
+    }
     #[test]
     fn russian_meeting_and_explicit_revisions() {
         for phrase in [

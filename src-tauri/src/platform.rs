@@ -2,7 +2,8 @@ use arboard::Clipboard;
 use std::sync::Mutex;
 
 // On X11 the clipboard owner must remain alive to serve paste requests.
-pub struct ClipboardState(pub Mutex<Option<Clipboard>>);
+#[derive(Default)]
+pub struct ClipboardState(std::sync::Arc<Mutex<Option<Clipboard>>>);
 impl ClipboardState {
     pub fn write(&self, text: &str) -> Result<(), String> {
         #[cfg(target_os = "linux")]
@@ -49,19 +50,53 @@ pub enum Delivery {
 fn finish_delivery(
     route: Delivery,
     copy: impl FnOnce() -> Result<(), String>,
-    paste: impl FnOnce() -> bool,
+    paste: impl FnOnce() -> Result<Option<&'static str>, String>,
 ) -> Result<Option<&'static str>, String> {
     match route {
         Delivery::Inserted => Ok(None),
-        Delivery::Copy(note) => {
-            copy()?;
-            Ok(Some(note))
-        }
-        Delivery::Shortcut => {
-            copy()?;
-            Ok((!paste()).then_some("Вставка недоступна. Текст скопирован"))
-        }
+        Delivery::Copy(note) => copy().map(|_| Some(note)),
+        Delivery::Shortcut => paste(),
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+impl ClipboardState {
+    fn copy_paste(&self, target: &Target, text: &str) -> Result<Option<&'static str>, String> {
+        let mut guard = self.0.lock().unwrap();
+        if guard.is_none() {
+            *guard = Some(Clipboard::new().map_err(|e| e.to_string())?);
+        }
+        let board = guard.as_mut().unwrap();
+        let previous = board.get_text().ok().filter(|s| s.len() <= 4 * 1024 * 1024);
+        board.set_text(text).map_err(|e| e.to_string())?;
+        let revision = clipboard_revision();
+        if !paste(*target, || unchanged(board, revision, text)) {
+            return Ok(Some(if unchanged(board, revision, text) {
+                "Вставка недоступна. Текст скопирован"
+            } else {
+                "Буфер изменился. Открой результат в Sona"
+            }));
+        }
+        if let Some(previous) = previous {
+            let state = self.0.clone();
+            let sent = text.to_owned();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(650));
+                if let Some(board) = state.lock().unwrap().as_mut()
+                    && unchanged(board, revision, &sent)
+                {
+                    let _ = board.set_text(previous);
+                }
+            });
+        }
+        Ok(None)
+    }
+}
+#[cfg(not(target_os = "macos"))]
+fn unchanged(board: &mut Clipboard, revision: u32, text: &str) -> bool {
+    clipboard_revision() == revision
+        && board.get_text().is_ok_and(|s| s == text)
+        && clipboard_revision() == revision
 }
 
 pub fn deliver(
@@ -72,7 +107,7 @@ pub fn deliver(
 ) -> Result<Option<&'static str>, String> {
     let route = if !enabled || wayland() {
         Delivery::Copy("Текст скопирован")
-    } else if !access() {
+    } else if !access() && !scoped() {
         Delivery::Copy("Скопировано. Разреши вставку в настройках Sona")
     } else if let Some(target) = target {
         insert(target, text)
@@ -82,7 +117,13 @@ pub fn deliver(
     finish_delivery(
         route,
         || clipboard.write(text),
-        || target.is_some_and(paste_into),
+        || {
+            let target = target.expect("shortcut requires an active target");
+            #[cfg(target_os = "macos")]
+            return copy_paste(target, text);
+            #[cfg(not(target_os = "macos"))]
+            return clipboard.copy_paste(target, text);
+        },
     )
 }
 
@@ -92,11 +133,6 @@ pub type Target = usize;
 fn insert(_: &Target, _: &str) -> Delivery {
     Delivery::Shortcut
 }
-#[cfg(not(target_os = "macos"))]
-fn paste_into(t: &Target) -> bool {
-    paste(*t)
-}
-
 #[cfg(target_os = "macos")]
 mod imp {
     use super::Delivery;
@@ -117,8 +153,10 @@ mod imp {
         }
     }
     unsafe extern "C" {
+        fn sona_finish_test_paste();
         fn sona_microphone() -> bool;
         fn sona_microphone_status() -> i32;
+        fn sona_editor_status(identifier: *const std::ffi::c_char) -> i32;
         fn sona_target() -> i32;
         fn sona_access() -> bool;
         fn sona_brave_test_window(pid: i32, token: *const std::ffi::c_char) -> bool;
@@ -129,8 +167,26 @@ mod imp {
         fn sona_capture_field(pid: i32, failure: *mut i32) -> *mut c_void;
         fn sona_release_field(field: *mut c_void);
         fn sona_insert(pid: i32, field: *mut c_void, bytes: *const u8, length: usize) -> i32;
-        fn sona_paste(pid: i32, field: *mut c_void) -> bool;
+        fn sona_copy_paste(pid: i32, field: *mut c_void, bytes: *const u8, length: usize) -> i32;
         fn sona_show_overlay(window: *mut c_void);
+    }
+    pub fn editor_status() -> Vec<(&'static str, bool)> {
+        [
+            ("Brave", c"com.brave.Browser"),
+            ("Chrome", c"com.google.Chrome"),
+            ("Safari", c"com.apple.Safari"),
+            ("Telegram", c"ru.keepcoder.Telegram"),
+            ("Telegram Desktop", c"org.telegram.desktop"),
+            ("Telegram", c"com.tdesktop.Telegram"),
+            ("Discord", c"com.hnc.Discord"),
+            ("VS Code", c"com.microsoft.VSCode"),
+        ]
+        .into_iter()
+        .filter_map(|(name, id)| {
+            let status = unsafe { sona_editor_status(id.as_ptr()) };
+            (status >= 0).then_some((name, status == 1))
+        })
+        .collect()
     }
     pub fn test_brave_paste(pid: i32, token: &str) -> Result<(), String> {
         if pid <= 0 || token.len() != 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -152,8 +208,11 @@ mod imp {
         if !verify() {
             return Err("Test window changed".into());
         }
-        let board = super::ClipboardState(std::sync::Mutex::new(None));
-        match super::deliver(&board, Some(&target), true, "Проверка Sona")? {
+        let board = super::ClipboardState::default();
+        let result = super::deliver(&board, Some(&target), true, "Проверка Sona")?;
+        // This standalone probe exits without entering the Tauri event loop.
+        unsafe { sona_finish_test_paste() };
+        match result {
             None => Ok(()),
             Some(reason) => Err(reason.into()),
         }
@@ -188,7 +247,24 @@ mod imp {
         }
     }
     pub fn target() -> Option<Target> {
+        capture(unsafe { sona_target() })
+    }
+
+    // Bind to the front process immediately. AX calls can take several hundred
+    // ms in a cold browser. Never re-target a different app on that thread.
+    pub fn prepare_target() -> crossbeam_channel::Receiver<Target> {
+        let (send, recv) = crossbeam_channel::bounded(1);
         let pid = unsafe { sona_target() };
+        let _ = std::thread::Builder::new()
+            .name("sona-focus".to_owned())
+            .spawn(move || {
+                if let Some(target) = capture(pid) {
+                    let _ = send.send(target);
+                }
+            });
+        recv
+    }
+    fn capture(pid: i32) -> Option<Target> {
         if pid <= 0 || pid as u32 == std::process::id() {
             return None;
         }
@@ -220,8 +296,13 @@ mod imp {
             _ => Delivery::Copy("Проверь вставку. Копия в буфере"),
         }
     }
-    pub fn paste_into(t: &Target) -> bool {
-        unsafe { sona_paste(t.pid, t.field) }
+    pub fn copy_paste(t: &Target, text: &str) -> Result<Option<&'static str>, String> {
+        match unsafe { sona_copy_paste(t.pid, t.field, text.as_ptr(), text.len()) } {
+            0 => Ok(None),
+            1 => Ok(Some("Вставка недоступна. Текст скопирован")),
+            3 => Ok(Some("Буфер изменился. Открой результат в Sona")),
+            _ => Err("Буфер обмена недоступен".into()),
+        }
     }
     pub fn show_overlay(w: tauri::WebviewWindow) {
         let hud = w.clone();
@@ -244,7 +325,10 @@ mod imp {
             (pid != 0 && pid != std::process::id()).then_some(hwnd as usize)
         }
     }
-    pub fn paste(hwnd: usize) -> bool {
+    pub fn clipboard_revision() -> u32 {
+        unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() }
+    }
+    pub fn paste(hwnd: usize, mut ready: impl FnMut() -> bool) -> bool {
         let key = |vk, flags| INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
@@ -268,7 +352,8 @@ mod imp {
                 .iter()
                 .all(|vk| unsafe { GetAsyncKeyState(*vk as i32) } >= 0)
             {
-                return target() == Some(hwnd)
+                return ready()
+                    && target() == Some(hwnd)
                     && unsafe { SendInput(4, keys.as_ptr(), std::mem::size_of::<INPUT>() as i32) }
                         == 4;
             }
@@ -297,8 +382,13 @@ mod imp {
             .parse()
             .ok()
     }
-    pub fn paste(window: usize) -> bool {
-        target() == Some(window)
+    // X11 has no Windows-style change counter. Compare the selection text.
+    pub fn clipboard_revision() -> u32 {
+        0
+    }
+    pub fn paste(window: usize, mut ready: impl FnMut() -> bool) -> bool {
+        ready()
+            && target() == Some(window)
             && Command::new("xdotool")
                 .args(["key", "--clearmodifiers", "ctrl+v"])
                 .status()
@@ -307,6 +397,18 @@ mod imp {
 }
 
 pub use imp::*;
+#[cfg(not(target_os = "macos"))]
+pub fn prepare_target() -> crossbeam_channel::Receiver<Target> {
+    let (send, recv) = crossbeam_channel::bounded(1);
+    if let Some(target) = target() {
+        let _ = send.send(target);
+    }
+    recv
+}
+#[cfg(not(target_os = "macos"))]
+pub fn microphone_status() -> &'static str {
+    "unknown"
+}
 #[cfg(not(target_os = "macos"))]
 pub fn microphone() -> bool {
     true
@@ -333,15 +435,10 @@ mod tests {
             Ok(Some("changed"))
         );
         assert!(
-            finish_delivery(Delivery::Shortcut, || Err("blocked".into()), || panic!()).is_err()
-        );
-        assert!(
-            finish_delivery(Delivery::Shortcut, || Ok(()), || false)
-                .unwrap()
-                .is_some()
+            finish_delivery(Delivery::Shortcut, || panic!(), || Err("blocked".into())).is_err()
         );
         assert_eq!(
-            finish_delivery(Delivery::Shortcut, || Ok(()), || true),
+            finish_delivery(Delivery::Shortcut, || panic!(), || Ok(None)),
             Ok(None)
         );
     }
@@ -354,4 +451,88 @@ pub fn scoped() -> bool {
 #[cfg(not(target_os = "macos"))]
 pub fn full_access() -> bool {
     access()
+}
+
+// Store only the application's display name, never a document title or URL.
+pub fn source_name() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn sona_source(out: *mut u8, cap: usize) -> bool;
+        }
+        let mut buf = [0; 512];
+        if unsafe { sona_source(buf.as_mut_ptr(), buf.len()) } {
+            return String::from_utf8_lossy(&buf)
+                .trim_end_matches('\0')
+                .to_owned();
+        }
+    }
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::{
+            Foundation::CloseHandle, System::Threading::*, UI::WindowsAndMessaging::*,
+        };
+        let mut pid = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if !h.is_null() {
+            let mut buf = [0; 1024];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len);
+            CloseHandle(h);
+            if ok != 0 {
+                let path = String::from_utf16_lossy(&buf[..len as usize]);
+                return std::path::Path::new(&path)
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(window) = target()
+        && let Ok(out) = std::process::Command::new("xprop")
+            .args(["-id", &window.to_string(), "WM_CLASS"])
+            .output()
+    {
+        return String::from_utf8_lossy(&out.stdout)
+            .split('"')
+            .nth(3)
+            .unwrap_or_default()
+            .to_owned();
+    }
+    String::new()
+}
+pub fn ram_mb() -> u64 {
+    #[cfg(target_os = "macos")]
+    if let Ok(m) = std::process::Command::new("sysctl")
+        .args(["-n", "hw.memsize"])
+        .output()
+    {
+        return String::from_utf8_lossy(&m.stdout)
+            .trim()
+            .parse::<u64>()
+            .unwrap_or_default()
+            / 1048576;
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok(m) = std::fs::read_to_string("/proc/meminfo") {
+        return m
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or_default()
+            / 1024;
+    }
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::SystemInformation::*;
+        let mut m: MEMORYSTATUSEX = std::mem::zeroed();
+        m.dwLength = std::mem::size_of_val(&m) as u32;
+        if GlobalMemoryStatusEx(&mut m) != 0 {
+            return m.ullTotalPhys / 1048576;
+        }
+    }
+    0
 }

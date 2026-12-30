@@ -1149,3 +1149,116 @@ dialog .error {
 .paste-status svg {
   color: var(--accent);
 }
+.model {
+  width: calc(100% - 8px);
+  text-align: left;
+}
+.model span,
+.origin {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model:hover,
+.model:hover svg,
+.flag {
+  color: var(--accent);
+}
+.origin {
+  font-size: 10px;
+  display: block;
+  max-width: 62px;
+  padding-top: 2px;
+}
+.categories,
+.exports {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.categories {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 6px;
+}
+.categories button {
+  font-size: 13px;
+  font-weight: 510;
+  color: var(--muted);
+  padding: 7px 10px;
+  border-radius: 8px;
+}
+.categories button:hover,
+.entry-menu button:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+.categories button[aria-pressed='true'] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--canvas));
+}
+.subfilters {
+  flex-wrap: wrap;
+  margin-top: -8px;
+  margin-bottom: 12px;
+}
+.subfilters .pick-trigger span {
+  max-width: 160px;
+}
+.exports {
+  margin-left: auto;
+  color: var(--muted);
+}
+.entry-menu {
+  position: fixed;
+  margin: 0;
+  padding: 5px;
+  width: 232px;
+  border-radius: 12px;
+}
+.entry-menu::backdrop {
+  background: transparent;
+  backdrop-filter: none;
+}
+.entry-menu button {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  align-items: center;
+  border-radius: 7px;
+  text-align: left;
+  font-size: 13px;
+}
+.entry-menu button:hover {
+  background: var(--hover);
+}
+.toast.interactive {
+  pointer-events: auto;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .body,
+  .pane,
+  .fresh {
+    animation: arrive 0.2s cubic-bezier(0.15, 0.7, 0.25, 1) both;
+  }
+  .fresh {
+    animation-duration: 0.36s;
+  }
+  .icon:active,
+  .nav-button:active,
+  .categories button:active {
+    transform: scale(0.97);
+  }
+  @keyframes arrive {
+    from {
+      opacity: 0;
+      transform: translateY(5px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}

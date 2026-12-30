@@ -11,6 +11,9 @@ export interface Prefs {
   favorites: string[];
   autoLanguages: string[];
   mixedLanguages: string[];
+  eco: boolean;
+  panelSize: number;
+  panelAlpha: number;
   sounds: boolean;
   glow: boolean;
   palette: string;
@@ -22,11 +25,18 @@ export interface Prefs {
   paste: boolean;
   history: boolean;
   cleanText: boolean;
+  smartNumbers: boolean;
+  techTerms: boolean;
+  denoise: boolean;
+  engine: string;
   voiceLayout: boolean;
   autoStop: number;
   terms: Term[];
 }
 export interface Entry {
+  pinned: boolean;
+  favorite: boolean;
+  source: string;
   original?: string | null;
   id: number;
   time: number;
@@ -35,7 +45,12 @@ export interface Entry {
   duration: number;
 }
 export interface Live {
+  usedModel?: string;
+  startMs?: number;
+  finishMs?: number;
   trial?: boolean;
+  recovered?: boolean;
+  failure?: string | null;
   glow?: boolean;
   palette?: string;
   phase: 'loading' | 'failed' | 'idle' | 'starting' | 'recording' | 'importing' | 'finishing';
@@ -50,11 +65,13 @@ export interface Live {
 }
 export interface Snapshot {
   installed: Record<string, number>;
+  engines: string[];
   prefs: Prefs;
   live: Live;
   selfTest: boolean;
   access: boolean;
   fullAccess: boolean;
+  microphoneStatus?: string;
   scoped: boolean;
   backup: boolean;
   autostart: boolean;
@@ -72,10 +89,14 @@ export const initial: Live = {
   serial: 0,
 };
 export const shortcuts = ['Ctrl+Shift+Space', 'Alt+Shift+Space', 'Ctrl+Alt+D', 'Ctrl+Shift+F9'];
+export const isControlKey = (key: string) => key === 'ControlRight' || key === 'ControlLeft';
+export const holdOnly = (key: string) => key === 'Fn' || isControlKey(key);
 export const shortcutName = (s: string, mac: boolean) =>
   s
     .split('+')
     .map((k) => {
+      if (k === 'ControlRight') return tr('Правый Ctrl');
+      if (k === 'ControlLeft') return tr('Левый Ctrl');
       if (k === 'Space') return tr('Пробел');
       if (k === 'Super') return mac ? '⌘' : 'Super';
       if (k === 'Alt' && mac) return 'Option';
@@ -99,5 +120,6 @@ export const day = (time: number) => {
   return d.toLocaleDateString(ui.language, { month: 'long', day: 'numeric', year: 'numeric' });
 };
 export const snapshot = () => invoke<Snapshot>('snapshot');
-export const subscribe = (cb: (s: Live) => void) => listen<Live>('session', (e) => cb(e.payload));
+export const subscribe = (cb: (s: Live) => void, target = 'main') =>
+  listen<Live>('session', (e) => cb(e.payload), { target });
 export const record = (cmd: string) => invoke('record', { cmd });

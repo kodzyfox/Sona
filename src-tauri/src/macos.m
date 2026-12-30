@@ -30,6 +30,13 @@ bool sona_microphone(void) {
         return !dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 90 * NSEC_PER_SEC)) && allowed;
     }
 }
+bool sona_source(char *out, size_t cap) {
+    @autoreleasepool {
+        NSString *name = [NSWorkspace.sharedWorkspace.frontmostApplication valueForKey:@"localizedName"];
+        return [name getCString:out maxLength:cap encoding:NSUTF8StringEncoding];
+    }
+}
+
 int sona_target(void) {
     @autoreleasepool {
         return NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
@@ -67,6 +74,15 @@ bool sona_target_access(int pid) {
         if (!sona_scoped()) return sona_access();
         NSString *bundle = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier;
         return bundle.length ? checkAX(bundle, NO) : sona_full_access();
+    }
+}
+
+// Query a fixed set of editors on explicit diagnostic requests only.
+int sona_editor_status(const char *identifier) {
+    @autoreleasepool {
+        NSString *bundle = [NSString stringWithUTF8String:identifier];
+        if (![NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:bundle]) return -1;
+        return sona_scoped() ? checkAX(bundle, NO) : sona_access();
     }
 }
 
@@ -118,16 +134,21 @@ static bool chromiumBrowser(NSString *bundle) {
            [bundle isEqual:@"company.thebrowser.Browser"];
 }
 
-static bool isBrave(int pid) {
+static bool webEditor(NSString *bundle) {
+    return chromiumBrowser(bundle) || [bundle isEqual:@"com.apple.Safari"] ||
+        [bundle isEqual:@"com.microsoft.VSCode"] || [bundle isEqual:@"com.hnc.Discord"];
+}
+
+static bool testBrowser(int pid) {
     NSString *bundle = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier;
-    return [bundle isEqual:@"com.brave.Browser"];
+    return [bundle isEqual:@"com.brave.Browser"] || [bundle isEqual:@"com.google.Chrome"];
 }
 
 // Integration test only. Restrict clipboard writes to the dedicated test
 // window in the supplied Brave process. Do not return or log window titles.
 bool sona_brave_test_window(int pid, const char *token) {
     @autoreleasepool {
-        if (pid <= 0 || !token || pid != sona_target() || !isBrave(pid) || !sona_target_access(pid))
+        if (pid <= 0 || !token || pid != sona_target() || !testBrowser(pid) || !sona_target_access(pid))
             return false;
         AXUIElementRef app = AXUIElementCreateApplication(pid);
         if (!app) return false;
@@ -159,7 +180,7 @@ static id readFocus(AXUIElementRef app, AXError *status) {
 @implementation SonaPendingField
 @end
 
-static id pendingBraveField(int pid, id window) {
+static id pendingWebField(int pid, id window) {
     SonaPendingField *pending = [SonaPendingField new];
     pending.ready = dispatch_group_create();
     __weak SonaPendingField *weakPending = pending;
@@ -202,16 +223,16 @@ static id findField(int pid, bool starting, AXError *status) {
     if (!field && *status != kAXErrorAPIDisabled && pid == sona_target()) {
         // Chromium can defer exposing web controls until an accessibility client
         // explicitly asks. Never request this on an unrelated application.
-        bool warm = starting && chromiumBrowser([NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier);
+        bool warm = starting && webEditor([NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier);
         if (warm) {
             AXUIElementSetAttributeValue(app, CFSTR("AXEnhancedUserInterface"), kCFBooleanTrue);
         }
         id window = attribute(app, kAXFocusedWindowAttribute);
         if (window) field = readFocus((__bridge AXUIElementRef)window, status);
         if (!field && pid == sona_target()) field = readFocus(app, status);
-        if (!field && warm && window && isBrave(pid) && pid == sona_target() &&
+        if (!field && warm && window && pid == sona_target() &&
             (*status == kAXErrorNoValue || *status == kAXErrorCannotComplete)) {
-            field = pendingBraveField(pid, window);
+            field = pendingWebField(pid, window);
         }
     }
     CFRelease(app);
@@ -288,9 +309,9 @@ static enum FieldResult insertInField(int pid, void *saved, NSString *text) {
     }
     id last = focusedField(pid);
     if (!last || !CFEqual(saved, (__bridge CFTypeRef)last)) return FocusChanged;
-    // Brave can acknowledge AXSelectedText without editing the DOM. Route
+    // Web editors can acknowledge AXSelectedText without editing the DOM. Route
     // through the browser's Paste command so JS editors receive a paste event.
-    if (!text || !writable || isBrave(pid)) return UsePaste;
+    if (!text || !writable || webEditor([NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier)) return UsePaste;
 
     AXError result = AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute, (__bridge CFStringRef)text);
     if (result == kAXErrorSuccess) return Inserted;
@@ -335,9 +356,9 @@ static id pasteCommand(int pid) {
     return nil;
 }
 
-bool sona_paste(int pid, void *field) {
+bool sona_paste(int pid, void *field, NSInteger revision) {
     @autoreleasepool {
-        NSInteger revision = NSPasteboard.generalPasteboard.changeCount;
+        if (revision != NSPasteboard.generalPasteboard.changeCount) return false;
         // With hold-to-talk, Ctrl/Shift may still be down when Space is released.
         const CGEventFlags modifiers = kCGEventFlagMaskControl | kCGEventFlagMaskShift |
             kCGEventFlagMaskAlternate | kCGEventFlagMaskCommand | kCGEventFlagMaskSecondaryFn;
@@ -380,17 +401,27 @@ typedef void (*SonaFnHandler)(bool);
 static id fnLocal, fnGlobal;
 static NSUInteger fnGeneration;
 static BOOL fnDown, fnRecording;
+static NSTimeInterval lastTap;
 static void handleFn(NSEvent *event, SonaFnHandler changed) {
-    if (event.keyCode != kVK_Function) return;
+    if (event.keyCode != kVK_Function) {
+        // A modifier added during the hold delay turns Fn into a chord.
+        if (fnDown && !fnRecording) ++fnGeneration;
+        return;
+    }
     BOOL pressed = (event.modifierFlags & NSEventModifierFlagFunction) != 0;
     if (pressed == fnDown) return;
     fnDown = pressed;
     NSUInteger generation = ++fnGeneration;
     if (!pressed) {
+        lastTap = fnRecording ? 0 : NSProcessInfo.processInfo.systemUptime;
         if (fnRecording) changed(false);
         fnRecording = NO;
         return;
     }
+    // Leave double-Fn to system dictation and ignore modifier chords.
+    if ((lastTap && NSProcessInfo.processInfo.systemUptime - lastTap < 0.4) ||
+        (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl |
+                                NSEventModifierFlagOption | NSEventModifierFlagShift))) return;
     // Ignore short taps used to switch keyboard language.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 180 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         if (generation == fnGeneration && fnDown) {
@@ -410,6 +441,7 @@ bool sona_fn_monitor(bool enabled, SonaFnHandler changed) {
     fnLocal = fnGlobal = nil;
     ++fnGeneration;
     fnDown = fnRecording = NO;
+    lastTap = 0;
     if (!enabled) return true;
     fnGlobal = [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged handler:^(NSEvent *event) {
         handleFn(event, changed);

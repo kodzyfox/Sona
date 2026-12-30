@@ -22,16 +22,25 @@ fn main() -> Result<(), String> {
             .map(|b| f32::from_le_bytes(*b))
             .collect();
         let started = Instant::now();
-        let mut d = if let Ok(codes) = std::env::var("SONA_CANDIDATES") {
-            engine.begin_with(
-                48000,
-                &mode,
-                vec![],
-                codes.split(',').map(String::from).collect(),
-            )?
-        } else {
-            engine.begin(48000, &mode, vec![])?
-        };
+        let candidates = std::env::var("SONA_CANDIDATES").unwrap_or_else(|_| {
+            if mode == "mixed" {
+                "ru,en".into()
+            } else {
+                "ru,en,uk".into()
+            }
+        });
+        let mut d = engine.begin_processed(
+            48000,
+            &mode,
+            vec![],
+            candidates.split(',').map(String::from).collect(),
+            sona::Processing {
+                denoise: std::env::var_os("SONA_DENOISE").is_some(),
+                smart_numbers: true,
+                tech_terms: true,
+                second_pass: false,
+            },
+        )?;
         let mut partial = false;
         for (i, chunk) in samples.chunks(960).enumerate() {
             partial |= !d.push(chunk)?.is_empty();

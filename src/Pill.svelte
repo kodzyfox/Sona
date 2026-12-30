@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { invoke } from '@tauri-apps/api/core';
   import { tr } from './locale.svelte';
 
   import { X, Check, LoaderCircle, Mic, CircleAlert } from '@lucide/svelte';
@@ -19,7 +20,8 @@
   let samples = $state<number[]>([]);
   let strength = $state(0);
   let history: number[] = [];
-  let previous = -1;
+  let previous = -1,
+    envelope = 0;
   $effect(() => {
     if (sample) {
       strength = 0.8;
@@ -32,12 +34,14 @@
     const s = live;
     if (previous !== s.serial || s.phase !== 'recording') {
       history = [];
+      envelope = 0;
       previous = s.serial;
     }
     const value = s.phase === 'recording' ? Math.min(1, Math.sqrt(Math.max(0, s.level))) : 0;
-    history.unshift(value);
+    envelope += (value - envelope) * (value > envelope ? 0.76 : 0.33);
+    history.unshift(envelope);
     history.length = Math.min(history.length, 24);
-    strength = Math.max(value, (history[1] ?? 0) * 0.68, (history[2] ?? 0) * 0.42);
+    strength = Math.max(envelope, (history[1] ?? 0) * 0.68, (history[2] ?? 0) * 0.42);
     samples = history.slice();
   });
 </script>
@@ -77,7 +81,14 @@
             ></i>
           {/each}
         </div>
-        <time>{duration(live.seconds)}</time>
+        <button
+          class="handle"
+          disabled={preview}
+          title={tr('Перетащить панель')}
+          onmousedown={(e) => {
+            if (!preview && e.button === 0) void invoke('drag_panel');
+          }}><time>{duration(live.seconds)}</time></button
+        >
       {:else}
         <span class="phase" role="status"
           >{finishing ? tr('Распознавание…') : tr('Подключение…')}</span
@@ -288,8 +299,8 @@
   @keyframes emerge {
     0% {
       opacity: 0;
-      transform: translateY(12px) scale(0.5, 0.68);
-      clip-path: inset(0 28% round 50px);
+      transform: translateY(7px) scale(0.3);
+      clip-path: inset(0 39% round 50px);
     }
     62% {
       opacity: 1;
@@ -299,6 +310,36 @@
       opacity: 1;
       transform: none;
       clip-path: inset(-27px round 54px);
+    }
+  }
+  .handle:enabled {
+    cursor: grab;
+    height: 38px;
+  }
+  .handle:active {
+    cursor: grabbing;
+  }
+  .notice :global(svg path) {
+    stroke-dasharray: 30;
+    animation: draw 0.32s ease-out both;
+  }
+  @keyframes draw {
+    from {
+      stroke-dashoffset: 30;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+  .phase,
+  .notice,
+  .signal {
+    animation: land 0.18s ease-out both;
+  }
+  @keyframes land {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
     }
   }
   @media (prefers-reduced-motion: reduce) {

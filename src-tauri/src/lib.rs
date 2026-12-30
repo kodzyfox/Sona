@@ -1,6 +1,16 @@
 //! Offline, UI-independent dictation. Input is mono PCM at the device rate.
+mod normalize;
 pub mod packs;
 mod quality;
+mod signal;
+
+#[derive(Default, Clone, Copy)]
+pub struct Processing {
+    pub denoise: bool,
+    pub smart_numbers: bool,
+    pub tech_terms: bool,
+    pub second_pass: bool,
+}
 use regex::RegexBuilder;
 use rubato::{FftFixedInOut, Resampler};
 use serde::{Deserialize, Serialize};
@@ -114,6 +124,16 @@ impl Engine {
         terms: Vec<Term>,
         candidates: Vec<String>,
     ) -> Result<Dictation<'_>, String> {
+        self.begin_processed(rate, lang, terms, candidates, Processing::default())
+    }
+    pub fn begin_processed(
+        &self,
+        rate: u32,
+        lang: &str,
+        terms: Vec<Term>,
+        candidates: Vec<String>,
+        options: Processing,
+    ) -> Result<Dictation<'_>, String> {
         if matches!(lang, "auto" | "mixed") && candidates.is_empty() {
             return Err("Выбери языки распознавания.".into());
         }
@@ -134,6 +154,11 @@ impl Engine {
             language: String::new(),
             activity: Activity::default(),
             pending: vec![],
+            options,
+            filter: signal::Filter::default(),
+            quiet: std::collections::VecDeque::new(),
+            audio: Vec::new(),
+            tail: 0,
         };
         if !matches!(lang, "auto" | "mixed") {
             d.choose(lang)?;
@@ -221,6 +246,11 @@ pub struct Dictation<'a> {
     language: String,
     activity: Activity,
     pending: Vec<f32>,
+    options: Processing,
+    filter: signal::Filter,
+    quiet: std::collections::VecDeque<[f32; 512]>,
+    audio: Vec<f32>,
+    tail: u8,
 }
 
 fn append(text: &mut String, words: &[Word]) {
@@ -239,10 +269,20 @@ impl Dictation<'_> {
             ..Default::default()
         };
         let terms = self.terms_for(lang);
-        let phrases: Vec<_> = terms
+        let mut phrases: Vec<_> = terms
             .iter()
             .flat_map(|t| [t.spoken.as_str(), t.written.as_str()])
             .collect();
+        if self.options.tech_terms && lang == "ru" {
+            phrases.extend([
+                "GitHub",
+                "Telegram",
+                "ChatGPT",
+                "JavaScript",
+                "TypeScript",
+                "Python",
+            ]);
+        }
         self.session = Some(LoadedSession::try_new(
             self.engine.model_for(lang)?,
             |models| {
@@ -296,7 +336,12 @@ impl Dictation<'_> {
     fn decode(&mut self, flush: bool) -> Result<(), String> {
         if self.session.is_none() && (flush || self.pcm.len() >= self.next_detection) {
             let candidates: Vec<_> = self.candidates.iter().map(String::as_str).collect();
-            if let Some((lang, _)) = self.engine.detector.detect(&self.pcm, &candidates) {
+            if let Some((lang, confidence)) = self.engine.detector.detect(&self.pcm, &candidates) {
+                // Wait for one more second on ambiguous openings, never delay finalization.
+                if !flush && confidence < 0.70 && self.pcm.len() < 3 * 16000 {
+                    self.next_detection = self.pcm.len() + 16000;
+                    return Ok(());
+                }
                 self.choose(&lang)?;
             } else {
                 // Keep a short pre-roll while the microphone is silent.
@@ -337,18 +382,51 @@ impl Dictation<'_> {
 
     fn feed(&mut self, samples: &[f32], flush: bool) -> Result<(), String> {
         self.pending.extend(self.resampler.convert(samples, flush)?);
+        // Preserve the last partial VAD frame. Extra zeros only enter the
+        // detector, never extend the microphone capture after key-up.
+        if flush && !self.pending.len().is_multiple_of(512) {
+            self.pending
+                .resize(self.pending.len().next_multiple_of(512), 0.);
+        }
         let n = self.pending.len() / 512 * 512;
         for at in (0..n).step_by(512) {
-            let frame = &self.pending[at..at + 512];
+            let frame = &mut self.pending[at..at + 512];
+            if self.options.denoise {
+                self.filter.high_pass(frame);
+            }
             let p = self.engine.vad.chunk(&mut self.activity.state, frame);
             self.activity.observe(p);
-            self.pcm.extend_from_slice(frame);
-            // End the current monolingual session once, after 960 ms of silence.
-            if self.mixed && self.activity.quiet == 30 {
+            if self.options.denoise {
+                self.filter.attenuate(frame, p);
+            }
+            // Keep a 320 ms lead-in and up to 640 ms after speech. The clock
+            // and auto-stop still observe every frame, including long pauses.
+            if p >= 0.1 {
+                self.tail = 20;
+            }
+            if self.tail == 0 {
+                if self.quiet.len() == 10 {
+                    self.quiet.pop_front();
+                }
+                self.quiet.push_back(frame.try_into().unwrap());
+            } else {
+                self.tail -= 1;
+                let start = self.pcm.len();
+                for buffered in self.quiet.drain(..) {
+                    self.pcm.extend_from_slice(&buffered);
+                }
+                self.pcm.extend_from_slice(frame);
+                if self.options.second_pass {
+                    self.audio.extend_from_slice(&self.pcm[start..]);
+                }
+            }
+            // TinyLID re-evaluates the next phrase after 17 quiet frames.
+            if self.mixed && self.activity.quiet == 17 {
                 self.close_segment()?;
                 self.completed.clone_from(&self.final_text);
                 self.pcm.clear();
                 self.pcm.resize(5600, 0.);
+                self.tail = 0;
                 self.next_detection = 37600;
             } else if self.session.is_none() && self.pcm.len() >= self.next_detection {
                 self.decode(false)?;
@@ -356,7 +434,6 @@ impl Dictation<'_> {
         }
         self.pending.drain(..n);
         if flush {
-            self.pcm.append(&mut self.pending);
             self.close_segment()
         } else {
             self.decode(false)
@@ -381,8 +458,24 @@ impl Dictation<'_> {
         Ok((result.text, result.language))
     }
 
-    pub fn finish_with(mut self, clean: bool, commands: bool) -> Result<Transcript, String> {
+    pub fn finish_with(self, clean: bool, commands: bool) -> Result<Transcript, String> {
+        self.finish_using(clean, commands, |_, _| None)
+    }
+    pub fn finish_using(
+        mut self,
+        clean: bool,
+        commands: bool,
+        refine: impl FnOnce(&[f32], &str) -> Option<String>,
+    ) -> Result<Transcript, String> {
         self.feed(&[], true)?;
+        if self.options.second_pass
+            && !self.audio.is_empty()
+            && !self.mixed
+            && !self.language.is_empty()
+            && let Some(text) = refine(&self.audio, &self.language).filter(|s| !s.trim().is_empty())
+        {
+            self.segments = vec![(self.language.clone(), text)];
+        }
         let mut edited = vec![];
         let mut raw = vec![];
         for (code, part) in &self.segments {
@@ -392,6 +485,8 @@ impl Dictation<'_> {
                 &self.terms_for(code),
                 clean && supported,
                 commands && supported,
+                self.options.smart_numbers && code == "ru",
+                self.options.tech_terms && code == "ru",
             )?;
             raw.push(original.unwrap_or_else(|| words.clone()));
             edited.push(words);
@@ -406,6 +501,7 @@ impl Dictation<'_> {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Transcript {
     pub text: String,
     pub language: String,
@@ -417,6 +513,8 @@ fn render(
     terms: &[Term],
     clean: bool,
     commands: bool,
+    numbers: bool,
+    tech: bool,
 ) -> Result<(String, Option<String>), String> {
     // Hide matched dictionary terms from all editing rules. Restore in the
     // original order, including any punctuation specified by the user.
@@ -439,10 +537,16 @@ fn render(
         text
     };
     let original = restore(&masked);
-    if !clean && !commands {
+    if !clean && !commands && !numbers && !tech {
         return Ok((original, None));
     }
-    let edited = quality::format(&masked, clean, commands);
+    let mut edited = quality::format(&masked, clean, commands);
+    if numbers {
+        edited = normalize::numbers(&edited);
+    }
+    if tech {
+        edited = normalize::brands(&edited);
+    }
     if edited.matches(marker).count() != literals.len() {
         return Ok((original, None));
     }
@@ -500,11 +604,11 @@ mod tests {
             written: "M".into(),
         }];
         assert_eq!(
-            render("Эм, я, я здесь.", &terms, true, true).unwrap(),
+            render("Эм, я, я здесь.", &terms, true, true, true, true).unwrap(),
             ("M, я здесь.".into(), Some("M, я, я здесь.".into()))
         );
         assert_eq!(
-            render("Эм, я, я здесь.", &terms, false, false).unwrap(),
+            render("Эм, я, я здесь.", &terms, false, false, false, false).unwrap(),
             ("M, я, я здесь.".into(), None)
         );
     }
@@ -615,10 +719,57 @@ mod tests {
         assert_eq!(replace_terms("beta", &d.terms_for("ru")).unwrap(), "Beta");
     }
     #[test]
+    fn second_pass_respects_terms_and_can_fall_back() {
+        let engine = Engine::load(Path::new("models")).unwrap();
+        for success in [true, false] {
+            let terms = vec![Term {
+                spoken: "телеграм".into(),
+                written: "TG".into(),
+                language: "ru".into(),
+            }];
+            let mut d = engine
+                .begin_processed(
+                    16000,
+                    "ru",
+                    terms,
+                    vec![],
+                    Processing {
+                        second_pass: true,
+                        tech_terms: true,
+                        smart_numbers: true,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            d.audio.push(0.);
+            d.segments.push(("ru".into(), "Текст TinyASR".into()));
+            let result = d
+                .finish_using(false, false, |_, _| {
+                    success.then(|| "Телеграм в пять вечера".to_owned())
+                })
+                .unwrap();
+            assert_eq!(
+                result.text,
+                if success {
+                    "TG в 17:00"
+                } else {
+                    "Текст TinyASR"
+                }
+            );
+            assert_eq!(
+                result.original.as_deref(),
+                success.then_some("TG в пять вечера")
+            );
+        }
+    }
+
+    #[test]
     fn real_models_handle_silence() {
         let engine = Engine::load(Path::new("models")).unwrap();
         let mut d = engine.begin(48000, "auto", vec![]).unwrap();
         d.push(&[0.; 96000]).unwrap();
+        assert_eq!(d.quiet.len(), 10);
+        assert!(d.audio.is_empty());
         assert_eq!(d.finish().unwrap().0, "");
     }
 }

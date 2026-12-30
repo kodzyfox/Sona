@@ -1,0 +1,26 @@
+{
+  "macos-aarch64": [
+    "https://files.pythonhosted.org/packages/7b/5e/cf7b94ed3b1932c2a62573dcd388ad6c1da5c52111cd71ab7f20faa4a0aa/uv-0.11.26-py3-none-macosx_11_0_arm64.whl",
+    "7b6d078d2ce83897884c2330c0676f27be4bf3d223fb2a409460f579fb5f0a98"
+  ],
+  "macos-x86_64": [
+    "https://files.pythonhosted.org/packages/ec/80/525b73c8188e7052343e7109466a08fcd5195055aff4b0346ce3622e48cb/uv-0.11.26-py3-none-macosx_10_12_x86_64.whl",
+    "a58a06e5a4b0035538d3ab4160ad74c716076ea7148eb3317171c6276ac020b4"
+  ],
+  "windows-x86_64": [
+    "https://files.pythonhosted.org/packages/d0/13/9c588226d5b478328d739e654944430719f3ffe8999d6a24d425ec9664ab/uv-0.11.26-py3-none-win_amd64.whl",
+    "d95567e9470dc48ff03265f420c3c6973f6437f18a79d5e00b6eb4b2d9379907"
+  ],
+  "windows-aarch64": [
+    "https://files.pythonhosted.org/packages/21/1d/ea66b12813878797126e2b3aca124b1c9c5ef53120702d1c00172f90a21d/uv-0.11.26-py3-none-win_arm64.whl",
+    "7e69d1569afbb936e7bf4e4ab2f72d606405f4a68f380f088a0b2233e84e056a"
+  ],
+  "linux-x86_64": [
+    "https://files.pythonhosted.org/packages/d3/00/478c3a870dcac690b8c337ee950a60a952e817f574945e85155c3cc0ab34/uv-0.11.26-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+    "4dcf4e0b5b5cbdc242dcb002f1f8d99e7cf8c043609869228a9ce15e095c0b18"
+  ],
+  "linux-aarch64": [
+    "https://files.pythonhosted.org/packages/bf/fd/71fa021f6909c4139d8354bea623b5e0ef0ce4a08da250da1a1645528da2/uv-0.11.26-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64.whl",
+    "1cd9ba4951681ce17f1703106266fcbe27aaa7d37f07d53cce8b5686d68a8755"
+  ]
+}

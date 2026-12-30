@@ -9,9 +9,13 @@ static void sendFn(unsigned short code, BOOL down) {
 static void advance(double s) { [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:s]]; }
 int main(void) {
     @autoreleasepool {
-        sendFn(kVK_Function,YES); advance(.03); sendFn(kVK_Function,NO); advance(.21);
+        sendFn(kVK_Function,YES); advance(.03); sendFn(kVK_Function,NO); advance(.05);
+        sendFn(kVK_Function,YES); advance(.22); sendFn(kVK_Function,NO);
+        advance(.45);
         assert(!presses && !releases);
         sendFn(kVK_LeftArrow,YES);advance(.23);assert(!presses);
+        sendFn(kVK_Function,YES);sendFn(kVK_Shift,YES);advance(.23);assert(!presses);
+        sendFn(kVK_Function,NO);advance(.45);
         sendFn(kVK_Function,YES); advance(.24);sendFn(kVK_Function,YES);
         assert(presses==1 && releases==0);
         sendFn(kVK_Function,NO);sendFn(kVK_Function,NO);

@@ -74,9 +74,14 @@ impl Capture {
     pub fn start(&self) -> Result<(), String> {
         self.stream.play().map_err(|e| e.to_string())
     }
-    pub fn drain(self) -> Vec<Vec<f32>> {
+    pub fn drain(self) -> Result<Vec<Vec<f32>>, String> {
         drop(self.stream);
-        self.frames.try_iter().collect()
+        // A release can race with a disconnect or overflow. Never paste a
+        // truncated result merely because the stop channel won selection.
+        if let Ok(error) = self.errors.try_recv() {
+            return Err(error);
+        }
+        Ok(self.frames.try_iter().collect())
     }
 }
 
@@ -187,4 +192,32 @@ fn cues_are_distinct_bounded_and_fade_out() {
         assert!(peak > 0.05 && peak < 0.14);
     }
     assert_ne!(chirp(0.01, true), chirp(0.01, false));
+}
+
+// Instant may stop while the computer sleeps. Wall time detects discontinuities
+// even if the device resumes delivering samples before the next poll.
+pub struct Continuity(std::time::SystemTime);
+impl Continuity {
+    pub fn new() -> Self {
+        Self(std::time::SystemTime::now())
+    }
+    pub fn check(&mut self, now: std::time::SystemTime) -> Result<(), String> {
+        let gap = now.duration_since(self.0);
+        self.0 = now;
+        if gap.is_ok_and(|d| d < std::time::Duration::from_secs(5)) {
+            Ok(())
+        } else {
+            Err("Запись прервана после паузы системы. Начни заново.".into())
+        }
+    }
+}
+
+#[test]
+fn sleep_or_clock_jump_interrupts_capture() {
+    use std::time::{Duration, SystemTime};
+    let t = SystemTime::now();
+    let mut c = Continuity(t);
+    assert!(c.check(t + Duration::from_millis(250)).is_ok());
+    assert!(c.check(t + Duration::from_secs(15)).is_err());
+    assert!(c.check(t).is_err());
 }

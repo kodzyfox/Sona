@@ -1,9 +1,53 @@
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
+#[cfg(any(windows, test))]
+mod control;
+
+fn ctrl(s: &str) -> bool {
+    matches!(s, "ControlRight" | "ControlLeft")
+}
+pub fn hold_only(s: &str) -> bool {
+    s == "Fn" || (cfg!(windows) && ctrl(s))
+}
+
+fn single_windows_key(key: &str) -> bool {
+    matches!(
+        key,
+        "Insert"
+            | "CapsLock"
+            | "ScrollLock"
+            | "Space"
+            | "Home"
+            | "End"
+            | "PageUp"
+            | "PageDown"
+            | "Delete"
+            | "Backspace"
+            | "ArrowLeft"
+            | "ArrowRight"
+            | "ArrowUp"
+            | "ArrowDown"
+            | "Backquote"
+            | "Minus"
+            | "Equal"
+    ) || key.len() == 1
+        && (key.as_bytes()[0].is_ascii_uppercase() || key.as_bytes()[0].is_ascii_digit())
+        || key
+            .strip_prefix("Numpad")
+            .is_some_and(|v| v.len() == 1 && v.as_bytes()[0].is_ascii_digit())
+}
+
 pub fn validate(s: &str) -> Result<(), String> {
+    validate_for(s, cfg!(windows))
+}
+fn validate_for(s: &str, windows: bool) -> Result<(), String> {
+    if windows && ctrl(s) {
+        return Ok(());
+    }
+
     #[cfg(target_os = "macos")]
-    if s == "Fn" {
+    if !windows && s == "Fn" {
         return Ok(());
     }
     let mut parts = s.split('+');
@@ -17,8 +61,11 @@ pub fn validate(s: &str) -> Result<(), String> {
     let function_key = key
         .strip_prefix('F')
         .and_then(|v| v.parse::<u8>().ok())
-        .is_some_and(|n| (1..=19).contains(&n));
-    if !function_key && !seen.iter().any(|m| matches!(*m, "Ctrl" | "Alt" | "Super")) {
+        .is_some_and(|n| (1..=if windows { 24 } else { 19 }).contains(&n));
+    if !function_key
+        && !(windows && seen.is_empty() && single_windows_key(key))
+        && !seen.iter().any(|m| matches!(*m, "Ctrl" | "Alt" | "Super"))
+    {
         return Err("Добавь Ctrl, Alt или системную клавишу.".into());
     }
     if matches!(
@@ -57,6 +104,10 @@ mod mac {
 
 pub fn register(app: &AppHandle, s: &str) -> Result<(), String> {
     validate(s)?;
+    #[cfg(windows)]
+    if ctrl(s) {
+        return control::monitor(app, s, true);
+    }
     #[cfg(target_os = "macos")]
     if s == "Fn" {
         return mac::monitor(app, true);
@@ -66,6 +117,11 @@ pub fn register(app: &AppHandle, s: &str) -> Result<(), String> {
         .map_err(|_| "Сочетание занято или недоступно. Выбери другое.".into())
 }
 pub fn unregister(app: &AppHandle, s: &str) {
+    #[cfg(windows)]
+    if ctrl(s) {
+        let _ = control::monitor(app, s, false);
+        return;
+    }
     #[cfg(target_os = "macos")]
     if s == "Fn" {
         let _ = mac::monitor(app, false);
@@ -74,6 +130,33 @@ pub fn unregister(app: &AppHandle, s: &str) {
     let _ = app.global_shortcut().unregister(s);
 }
 
+#[test]
+fn windows_keys() {
+    for key in [
+        "ControlRight",
+        "ControlLeft",
+        "CapsLock",
+        "ScrollLock",
+        "Insert",
+        "F24",
+        "Space",
+        "A",
+        "7",
+        "Numpad2",
+        "Home",
+        "Backspace",
+        "ArrowDown",
+        "Minus",
+    ] {
+        validate_for(key, true).unwrap();
+        assert!(validate_for(key, false).is_err(), "{key}");
+    }
+    for key in [
+        "Ctrl+C", "Ctrl+V", "Alt+F4", "Shift+A", "Escape", "Tab", "Enter", "Foo", "Fn", "F25",
+    ] {
+        assert!(validate_for(key, true).is_err(), "{key}");
+    }
+}
 #[test]
 fn validate_custom_shortcuts() {
     for s in [
@@ -88,7 +171,6 @@ fn validate_custom_shortcuts() {
     for s in [
         "",
         "Ctrl",
-        "A",
         "Shift+A",
         "Ctrl+Ctrl+T",
         "Ctrl+V",

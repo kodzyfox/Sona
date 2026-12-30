@@ -2,7 +2,7 @@
   import { tr } from './locale.svelte';
 
   import { onMount, type Snippet } from 'svelte';
-  import { record, type Prefs, type Live } from './data';
+  import { holdOnly, record, type Prefs, type Live } from './data';
   import { Check, ArrowRight, ShieldCheck } from '@lucide/svelte';
   import Pill from './Pill.svelte';
   import logo from './icon.svg';
@@ -103,7 +103,7 @@
   {:else}
     <p>
       {tr('Поставь курсор в поле ввода и')}
-      {prefs.hold || prefs.shortcut === 'Fn'
+      {prefs.hold || holdOnly(prefs.shortcut)
         ? tr('удерживай выбранные клавиши во время диктовки.')
         : tr('нажми сочетание, чтобы начать запись. Повторное нажатие её завершит.')}
     </p>

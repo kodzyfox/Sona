@@ -3,6 +3,9 @@
   import { onMount } from 'svelte';
   import { initial, subscribe, snapshot } from './data';
   import Pill from './Pill.svelte';
+  import { listen } from '@tauri-apps/api/event';
+  let size = $state(100),
+    alpha = $state(100);
   let live = $state(initial),
     selfTest = $state(false);
   import { applyPalette, paletteFor } from './palettes';
@@ -16,12 +19,31 @@
     }
   });
   onMount(() => {
-    const off = subscribe((s) => (live = s));
+    const styleOff = listen<[number, number]>(
+      'panel-style',
+      (e) => {
+        [size, alpha] = e.payload;
+      },
+      { target: 'overlay' },
+    );
+    const meterOff = listen<[number, number, number]>(
+      'meter',
+      ({ payload: [serial, seconds, level] }) => {
+        if (live.serial === serial && live.phase === 'recording')
+          live = { ...live, seconds, level };
+      },
+      { target: 'overlay' },
+    );
+    const off = subscribe((s) => (live = s), 'overlay');
     off.then(snapshot).then((s) => {
       live = s.live;
+      size = s.prefs.panelSize ?? 100;
+      alpha = s.prefs.panelAlpha ?? 100;
       selfTest = s.selfTest;
     });
     return () => {
+      meterOff.then((f) => f());
+      styleOff.then((f) => f());
       off.then((f) => f());
     };
   });
@@ -30,7 +52,9 @@
 {#if live.external || selfTest}
   {#key live.serial}
     <div class={['dock', { leaving: live.phase === 'idle' && !selfTest, note: !!live.note }]}>
-      <Pill {live} />
+      <div style:opacity={alpha / 100} style:transform={'scale(' + size / 100 + ')'}>
+        <Pill {live} />
+      </div>
     </div>
   {/key}
 {/if}

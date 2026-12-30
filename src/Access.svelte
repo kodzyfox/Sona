@@ -9,10 +9,12 @@
     access,
     refresh,
   }: { scoped: boolean; full: boolean; access: boolean; refresh: () => Promise<void> } = $props();
+  let editors = $state<[string, boolean][]>([]);
   let pending = $state(false),
     message = $state('');
   async function request(all: boolean) {
     pending = true;
+    editors = [];
     message = '';
     try {
       const result = await invoke<number>('request_access', { all });
@@ -91,17 +93,37 @@
       disabled={pending}
       onclick={async () => {
         try {
+          pending = true;
+          editors = [];
           await refresh();
+          if (scoped) editors = await invoke<[string, boolean][]>('editor_status');
           message = tr('Статус обновлён.');
         } catch (e) {
           message = tr(String(e));
+        } finally {
+          pending = false;
         }
       }}>{tr('Проверить доступ')}</button
     >
   </div>
+  {#if !full && editors.length}
+    <div role="status">
+      {#each editors as [name, allowed]}
+        <small class="editor"
+          >{name}
+          <span>{allowed ? tr('Доступ разрешён.') : tr('Доступ не подтверждён.')}</span></small
+        >
+      {/each}
+    </div>
+  {/if}
 </div>
 
 <style>
+  .editor {
+    display: flex;
+    justify-content: space-between;
+    padding: 4px 0;
+  }
   .permissions {
     display: grid;
     gap: 6px;

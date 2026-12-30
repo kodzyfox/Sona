@@ -14,11 +14,16 @@ const keyId = (encoded) => Buffer.from(encoded, 'base64').subarray(2, 10);
 for (let i = 0; i < args.length; i += 2) {
   const target = args[i],
     file = args[i + 1];
-  if (!/^(darwin|windows|linux)-(aarch64|x86_64)$/.test(target) || platforms[target])
+  if (
+    !/^(?:(?:darwin|windows|linux)-(?:aarch64|x86_64)|linux-(?:aarch64|x86_64)-(?:appimage|deb))$/.test(
+      target,
+    ) ||
+    platforms[target]
+  )
     throw new Error('Invalid or duplicate target: ' + target);
-  const suffix = { darwin: '.app.tar.gz', windows: '.exe', linux: '.AppImage' }[
-    target.split('-')[0]
-  ];
+  const suffix = target.endsWith('-deb')
+    ? '.deb'
+    : { darwin: '.app.tar.gz', windows: '.exe', linux: '.AppImage' }[target.split('-')[0]];
   if (!file.endsWith(suffix)) throw new Error('Expected ' + suffix + ' for ' + target);
   const signature = readFileSync(file + '.sig', 'utf8').trim();
   const [, encoded, comment] = Buffer.from(signature, 'base64').toString().split('\n');
