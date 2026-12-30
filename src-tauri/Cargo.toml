@@ -1,0 +1,42 @@
+[package]
+name = "sona"
+version = "1.0.0"
+description = "Local voice dictation"
+edition = "2024"
+license = "GPL-3.0-or-later"
+default-run = "sona"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+cc = "1"
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+cpal = "0.16"
+tinyasr = { path = "vendor/tinyasr" }
+rusqlite = { version = "0.37", features = ["bundled"] }
+regex = "1"
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+crossbeam-channel = "0.5"
+rubato = "0.16"
+self_cell = "1"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+sha2 = "0.11"
+flate2 = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = {version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+
+[profile.dev]
+debug = 0
+
+[profile.dev.package.tinyasr]
+opt-level = 3
+
+[profile.release]
+strip = true

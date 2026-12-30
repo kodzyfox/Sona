@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+ <linearGradient id="edge" x2="0.3" y2="1"><stop stop-color="#878290"/><stop offset=".45" stop-color="#393341"/><stop offset="1" stop-color="#17141d"/></linearGradient>
+ <linearGradient id="base" x2=".28" y2="1"><stop stop-color="#34303d"/><stop offset=".56" stop-color="#191620"/><stop offset="1" stop-color="#0d0e17"/></linearGradient>
+ <radialGradient id="heat"><stop stop-color="#ff6035" stop-opacity=".35"/><stop offset="1" stop-color="#ff5246" stop-opacity="0"/></radialGradient>
+ <radialGradient id="light"><stop stop-color="#9550ff" stop-opacity=".33"/><stop offset="1" stop-color="#b450ff" stop-opacity="0"/></radialGradient>
+ <linearGradient id="bars" gradientUnits="userSpaceOnUse" x1="221" y1="410" x2="812" y2="640"><stop stop-color="#ffcd75"/><stop offset=".22" stop-color="#ff8842"/><stop offset=".43" stop-color="#ff643e"/><stop offset=".65" stop-color="#ff557c"/><stop offset=".85" stop-color="#e579db"/><stop offset="1" stop-color="#b4a1ff"/></linearGradient>
+ <linearGradient id="polish" x2=".25" y2="1"><stop stop-color="#fff" stop-opacity=".58"/><stop offset=".14" stop-color="#ffe4c5" stop-opacity=".18"/><stop offset=".56" stop-color="#fff" stop-opacity="0"/><stop offset=".94" stop-color="#760031" stop-opacity=".12"/><stop offset="1" stop-color="#ff88a8" stop-opacity=".36"/></linearGradient>
+ <path id="tile" d="M512 55C740 55 853 55 921 164C969 241 969 338 969 512S969 783 921 860C853 969 740 969 512 969S171 969 103 860C55 783 55 686 55 512S55 241 103 164C171 55 284 55 512 55Z"/>
+ <path id="signal" d="M246 487v104M379 362v327M512 254v516M645 335v327M778 433v104"/>
+</defs>
+<use href="#tile" fill="url(#edge)"/>
+<use href="#tile" fill="url(#base)" transform="translate(6 7) scale(.988)"/>
+<ellipse cx="371" cy="517" rx="310" ry="370" fill="url(#heat)"/>
+<ellipse cx="673" cy="509" rx="280" ry="360" fill="url(#light)"/>
+<g transform="translate(78 0) skewX(-8.6)" stroke-linecap="round" fill="none">
+ <use href="#signal" stroke="#0a0712" stroke-opacity=".44" stroke-width="106" transform="translate(0 11)"/>
+ <use href="#signal" stroke="url(#bars)" stroke-width="102"/>
+ <use href="#signal" stroke="url(#polish)" stroke-width="99"/>
+</g></svg>

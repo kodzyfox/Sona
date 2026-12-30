@@ -1,0 +1,3 @@
+Unmodified src/, Cargo.toml, LICENSE and README.md from
+https://github.com/dkaraush/tinyasr/tree/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0
+GPL-3.0-or-later. Model files are fetched separately via scripts/models.mjs.

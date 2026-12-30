@@ -1,0 +1,82 @@
+use tauri::{
+    AppHandle, Manager,
+    menu::{MenuBuilder, MenuItem},
+    tray::TrayIconBuilder,
+};
+
+struct Toggle(MenuItem<tauri::Wry>);
+
+// Transparent, antialiased 2× mask matching the five slanted strokes of Sona.
+// AppKit chooses white or dark ink to match the menu bar and its selection.
+#[cfg(target_os = "macos")]
+fn template() -> tauri::image::Image<'static> {
+    const N: u32 = 36;
+    let mut pixels = Vec::with_capacity((N * N * 4) as usize);
+    for y in 0..N {
+        for x in 0..N {
+            let dy = y as f32 + 0.5 - 18.;
+            let dx = x as f32 + 0.5 - 18. + dy * 0.14;
+            let mut coverage = 0f32;
+            for (i, (center, half)) in [(1., 3.), (1., 9.), (0., 14.), (-1., 9.), (-1., 3.)]
+                .into_iter()
+                .enumerate()
+            {
+                let d = (dx - (i as f32 - 2.) * 7.).hypot(((dy - center).abs() - half).max(0.));
+                coverage = coverage.max((2.8 - d).clamp(0., 1.));
+            }
+            pixels.extend_from_slice(&[255, 255, 255, (coverage * 255.) as u8]);
+        }
+    }
+    tauri::image::Image::new_owned(pixels, N, N)
+}
+
+pub fn setup(app: &tauri::App) -> tauri::Result<()> {
+    let toggle = MenuItem::with_id(app, "toggle", "Подготовка…", false, None::<&str>)?;
+    let menu = MenuBuilder::new(app)
+        .item(&toggle)
+        .separator()
+        .text("open", "Открыть Sona")
+        .text("preferences", "Настройки…")
+        .separator()
+        .text("quit", "Выйти из Sona")
+        .build()?;
+    let tray = TrayIconBuilder::with_id("sona");
+    #[cfg(target_os = "macos")]
+    let tray = tray.icon_templated(template());
+    #[cfg(not(target_os = "macos"))]
+    let tray = tray.icon(app.default_window_icon().unwrap().clone());
+    tray.tooltip("Sona")
+        .menu(&menu)
+        .show_menu_on_left_click(true)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => super::show_main(app),
+            "preferences" => {
+                super::show_main(app);
+                use tauri::Emitter;
+                let _ = app.emit_to("main", "show-settings", ());
+            }
+            "toggle" => {
+                if super::action(app, "toggle").is_err() {
+                    super::show_main(app)
+                }
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .build(app)?;
+    app.manage(Toggle(toggle));
+    Ok(())
+}
+
+pub fn update(app: &AppHandle, phase: &str) {
+    let (label, enabled) = match phase {
+        "idle" => ("Начать диктовку", true),
+        "starting" | "recording" => ("Завершить диктовку", true),
+        "importing" | "finishing" => ("Распознавание…", false),
+        "failed" => ("Диктовка недоступна", false),
+        _ => ("Подготовка…", false),
+    };
+    let item = &app.state::<Toggle>().0;
+    let _ = item.set_text(label);
+    let _ = item.set_enabled(enabled);
+}

@@ -1,0 +1,1070 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod audio;
+mod platform;
+mod shortcut;
+mod status;
+mod storage;
+
+use crossbeam_channel::{Receiver, Sender, bounded, select_biased};
+use serde::Serialize;
+use sona::{Engine, packs};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+use storage::{Entry, Preferences, Store};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct Live {
+    glow: bool,
+    palette: String,
+    trial: bool,
+    phase: &'static str,
+    text: String,
+    original: Option<String>,
+    total: u64,
+    note: String,
+    seconds: u64,
+    level: f32,
+    external: bool,
+    serial: u64,
+}
+struct Control {
+    editing_shortcut: bool,
+    live: Live,
+    stop: Option<Sender<bool>>,
+    hold: bool,
+    shortcut_error: String,
+}
+struct Job {
+    trial: bool,
+    prefs: Preferences,
+    file: Option<Vec<u8>>,
+    hold: bool,
+    target: Option<platform::Target>,
+    stop: Receiver<bool>,
+    external: bool,
+    serial: u64,
+}
+struct Probe(std::sync::atomic::AtomicU8);
+
+#[tauri::command]
+fn ui_ready(app: AppHandle, window: tauri::WebviewWindow, component: String) {
+    let Some(probe) = app.try_state::<Probe>() else {
+        return;
+    };
+    if component != window.label() {
+        eprintln!("Wrong component {component} for {}", window.label());
+        app.exit(2);
+        return;
+    }
+    let bit = if component == "main" { 1 } else { 2 };
+    let flags = probe.0.fetch_or(bit, std::sync::atomic::Ordering::AcqRel) | bit;
+    println!("{component}: ready");
+    if flags == 3
+        && probe
+            .0
+            .compare_exchange(3, 7, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    {
+        std::thread::spawn(move || {
+            let window = app.get_webview_window("main").unwrap();
+            window.close().unwrap();
+            for _ in 0..50 {
+                std::thread::sleep(Duration::from_millis(20));
+                if !window.is_visible().unwrap() {
+                    break;
+                }
+            }
+            let state = app.state::<AppState>();
+            let serial = state.control.lock().unwrap().live.serial;
+            if window.is_visible().unwrap()
+                || app.tray_by_id("sona").is_none()
+                || dispatch(&app, "import", Some(vec![0; BYTES_PER_SECOND])).is_err()
+            {
+                eprintln!("Background close/tray test failed");
+                app.exit(2);
+                return;
+            }
+            for _ in 0..100 {
+                std::thread::sleep(Duration::from_millis(20));
+                let c = state.control.lock().unwrap();
+                if c.live.serial > serial
+                    && c.live.phase == "idle"
+                    && c.live.note == "Речь не распознана"
+                {
+                    drop(c);
+                    show_main(&app);
+                    if window.is_visible().unwrap() {
+                        println!(
+                            "Background self-test passed: close, tray, offline recognition, reopen."
+                        );
+                        app.exit(0);
+                        return;
+                    }
+                    break;
+                }
+            }
+            eprintln!("Background recognition/reopen failed");
+            app.exit(2);
+        });
+    }
+}
+struct AppState {
+    extras: PathBuf,
+    download: Mutex<Option<Arc<AtomicBool>>>,
+    store: Mutex<Store>,
+    control: Mutex<Control>,
+    queue: Sender<Job>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Snapshot {
+    installed: BTreeMap<String, u64>,
+    prefs: Preferences,
+    self_test: bool,
+    live: Live,
+    autostart: bool,
+    access: bool,
+    full_access: bool,
+    scoped: bool,
+    shortcut_error: String,
+    backup: bool,
+    platform: &'static str,
+    wayland: bool,
+}
+
+fn publish(app: &AppHandle, live: Live) {
+    let state = app.state::<AppState>();
+    let mut c = state.control.lock().unwrap();
+    let changed = c.live.phase != live.phase
+        || matches!(live.phase, "starting" | "importing") && c.live.seconds == 0;
+    c.live = live.clone();
+    if matches!(live.phase, "idle" | "failed") {
+        c.stop = None;
+        c.hold = false;
+    }
+    drop(c);
+    if changed {
+        status::update(app, live.phase);
+    }
+    let _ = app.emit("session", &live);
+}
+
+#[tauri::command]
+fn snapshot(app: AppHandle, state: State<AppState>) -> Result<Snapshot, String> {
+    let installed = packs::installed(&state.extras);
+    let mut prefs = state.store.lock().unwrap().load()?;
+    prefs.reconcile(&packs::available(&installed));
+    let autostart = app.autolaunch().is_enabled().unwrap_or(false);
+    let access = platform::access();
+    let backup = app.try_state::<Probe>().is_none() && shortcut::sync_backup(&app, &prefs.shortcut);
+    let c = state.control.lock().unwrap();
+    Ok(Snapshot {
+        installed,
+        backup,
+        prefs,
+        self_test: app.try_state::<Probe>().is_some(),
+        live: c.live.clone(),
+        autostart,
+        access,
+        full_access: platform::full_access(),
+        scoped: platform::scoped(),
+        shortcut_error: c.shortcut_error.clone(),
+        platform: std::env::consts::OS,
+        wayland: platform::wayland(),
+    })
+}
+
+#[tauri::command]
+async fn install_pack(
+    app: AppHandle,
+    id: String,
+    progress: tauri::ipc::Channel<u8>,
+) -> Result<BTreeMap<String, u64>, String> {
+    let state = app.state::<AppState>();
+    let pack = packs::optional(&id)?;
+    let dir = state.extras.clone();
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut current = state.download.lock().unwrap();
+        if current.is_some() {
+            return Err("Дождись завершения текущей загрузки.".into());
+        }
+        *current = Some(cancel.clone());
+    }
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        packs::install(&dir, pack, &cancel, |n| {
+            let _ = progress.send(n);
+        })
+    })
+    .await;
+    state.download.lock().unwrap().take();
+    result.map_err(|e| e.to_string())??;
+    Ok(packs::installed(&state.extras))
+}
+
+#[tauri::command]
+fn cancel_pack(state: State<AppState>) {
+    if let Some(flag) = state.download.lock().unwrap().as_ref() {
+        flag.store(true, Ordering::Relaxed)
+    }
+}
+
+#[tauri::command]
+fn remove_pack(state: State<AppState>, id: String) -> Result<(), String> {
+    remove_from(&state, &id)
+}
+fn remove_from(state: &AppState, id: &str) -> Result<(), String> {
+    let pack = packs::optional(id)?;
+    let downloading = state.download.lock().unwrap();
+    if downloading.is_some() {
+        return Err("Дождись завершения загрузки.".into());
+    }
+    let store = state.store.lock().unwrap();
+    let control = state.control.lock().unwrap();
+    if control.stop.is_some() {
+        return Err("Сначала заверши диктовку.".into());
+    }
+    let mut remaining = packs::installed(&state.extras);
+    remaining.remove(id);
+    let mut prefs = store.load()?;
+    prefs.reconcile(&packs::available(&remaining));
+    let file = pack.file(&state.extras);
+    let trash = file.with_extension("tzf.removing");
+    std::fs::rename(&file, &trash).map_err(|e| e.to_string())?;
+    if let Err(e) = store.save(&prefs) {
+        std::fs::rename(&trash, &file).map_err(|e| e.to_string())?;
+        return Err(e);
+    }
+    std::fs::remove_file(trash).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn history(state: State<AppState>) -> Result<Vec<Entry>, String> {
+    state.store.lock().unwrap().history()
+}
+
+#[tauri::command]
+fn edit_entry(state: State<AppState>, id: i64, text: String) -> Result<(), String> {
+    state.store.lock().unwrap().edit(id, &text)
+}
+
+#[tauri::command]
+fn delete_entry(state: State<AppState>, id: Option<i64>) -> Result<(), String> {
+    state.store.lock().unwrap().delete(id)?;
+    let mut c = state.control.lock().unwrap();
+    if c.live.phase == "idle" {
+        c.live.text.clear();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn copy_text(state: State<platform::ClipboardState>, text: String) -> Result<(), String> {
+    state.write(&text)
+}
+
+#[tauri::command]
+fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let manager = app.autolaunch();
+    (if enabled {
+        manager.enable()
+    } else {
+        manager.disable()
+    })
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn shortcut_capture(state: State<AppState>, editing: bool) {
+    state.control.lock().unwrap().editing_shortcut = editing;
+}
+
+#[tauri::command]
+fn save_preferences(
+    app: AppHandle,
+    state: State<AppState>,
+    prefs: Preferences,
+) -> Result<(), String> {
+    prefs.validate()?;
+    let codes = packs::available(&packs::installed(&state.extras));
+    if (!matches!(prefs.language.as_str(), "auto" | "mixed") && !codes.contains(&prefs.language))
+        || prefs
+            .auto_languages
+            .iter()
+            .chain(&prefs.mixed_languages)
+            .chain(&prefs.favorites)
+            .any(|c| !codes.contains(c))
+    {
+        return Err("Сначала установи языковой пакет.".into());
+    }
+    let old = state.store.lock().unwrap().load()?;
+    let changed = old.shortcut != prefs.shortcut && !platform::wayland();
+    let keep_backup = changed
+        && old.shortcut == "Fn"
+        && prefs.shortcut == shortcut::BACKUP
+        && app.global_shortcut().is_registered(shortcut::BACKUP);
+    if changed {
+        if state.control.lock().unwrap().stop.is_some() {
+            return Err("Сначала заверши диктовку".into());
+        }
+        if !keep_backup {
+            shortcut::register(&app, &prefs.shortcut)?;
+        }
+    }
+    if let Err(e) = state.store.lock().unwrap().save(&prefs) {
+        if changed && !keep_backup {
+            shortcut::unregister(&app, &prefs.shortcut);
+        }
+        return Err(e);
+    }
+    if changed {
+        shortcut::unregister(&app, &old.shortcut);
+        if old.shortcut == "Fn"
+            && !keep_backup
+            && app.global_shortcut().is_registered(shortcut::BACKUP)
+        {
+            shortcut::unregister(&app, shortcut::BACKUP);
+        }
+        shortcut::sync_backup(&app, &prefs.shortcut);
+        state.control.lock().unwrap().shortcut_error.clear();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn request_access(window: tauri::WebviewWindow, all: bool) -> Result<i32, String> {
+    if window.label() != "main" || window.try_state::<Probe>().is_some() {
+        return Err("Запрос доступен только в главном окне Sona.".into());
+    }
+    #[cfg(target_os = "macos")]
+    return platform::request_access(all);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = all;
+        Err("Только для macOS".into())
+    }
+}
+
+#[tauri::command]
+fn open_access() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("/usr/bin/open")
+        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+fn show_overlay(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("overlay") {
+        let monitor = app
+            .cursor_position()
+            .ok()
+            .and_then(|p| app.monitor_from_point(p.x, p.y).ok().flatten())
+            .or_else(|| app.primary_monitor().ok().flatten());
+        if let Some(m) = monitor {
+            let work = m.work_area();
+            let scale = m.scale_factor();
+            let size = w.outer_size().unwrap_or(tauri::PhysicalSize::new(
+                (320. * scale) as u32,
+                (110. * scale) as u32,
+            ));
+            let x = work.position.x + (work.size.width as i32 - size.width as i32) / 2;
+            let y = work.position.y + work.size.height as i32
+                - size.height as i32
+                - (5. * scale) as i32;
+            let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+        }
+        #[cfg(target_os = "macos")]
+        platform::show_overlay(w);
+        #[cfg(not(target_os = "macos"))]
+        let _ = w.show();
+    }
+}
+
+fn action(app: &AppHandle, cmd: &str) -> Result<(), String> {
+    dispatch(app, cmd, None)
+}
+
+const BYTES_PER_SECOND: usize = 16000 * 2;
+
+#[tauri::command]
+fn import_audio(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("Не удалось прочитать аудиоданные.".into());
+    };
+    if data.is_empty() || data.len() % 2 != 0 || data.len() > 600 * BYTES_PER_SECOND {
+        return Err("Выбери аудиофайл длительностью до 10 минут.".into());
+    }
+    dispatch(&app, "import", Some(data.clone()))
+}
+
+fn dispatch(app: &AppHandle, cmd: &str, file: Option<Vec<u8>>) -> Result<(), String> {
+    if app.try_state::<Probe>().is_some() && file.is_none() {
+        return Ok(());
+    }
+    let Some(state) = app.try_state::<AppState>() else {
+        return Ok(());
+    };
+    let store = state.store.lock().unwrap();
+    let mut prefs = store.load()?;
+    let mut c = state.control.lock().unwrap();
+    if cmd == "press" && c.editing_shortcut {
+        return Ok(());
+    }
+    if cmd == "release" && !c.hold {
+        return Ok(());
+    }
+    if let Some(stop) = &c.stop {
+        if file.is_some() {
+            return Err("Сначала заверши текущую диктовку.".into());
+        }
+        if c.live.phase == "importing" && cmd != "cancel" {
+            return Ok(());
+        }
+        if cmd == "press" && c.hold {
+            return Ok(());
+        }
+        if c.live.phase != "finishing" {
+            let _ = stop.try_send(cmd == "cancel");
+        }
+        return Ok(());
+    }
+    if matches!(cmd, "cancel" | "release" | "stop") {
+        return Ok(());
+    }
+    if c.live.phase != "idle" {
+        return Err("Распознавание пока недоступно".into());
+    }
+    let codes = packs::available(&packs::installed(&state.extras));
+    prefs.reconcile(&codes);
+    if prefs.auto_languages.is_empty() {
+        prefs.auto_languages = packs::default_candidates(codes);
+    }
+    drop(store);
+    let by_key = matches!(cmd, "press" | "toggle");
+    let (end, stop) = bounded(1);
+    c.stop = Some(end);
+    let hold = cmd == "press" && (prefs.hold || prefs.shortcut == "Fn");
+    let trial = cmd == "trial";
+    c.hold = hold;
+    let serial = c.live.serial + 1;
+    let phase = if file.is_some() {
+        "importing"
+    } else {
+        "starting"
+    };
+    let total = file
+        .as_ref()
+        .map_or(0, |b| b.len().div_ceil(BYTES_PER_SECOND) as u64);
+    c.live = Live {
+        trial,
+        glow: prefs.glow,
+        palette: prefs.palette.clone(),
+        phase,
+        total,
+        serial,
+        ..Live::default()
+    };
+    drop(c);
+    let external = by_key
+        && !app
+            .get_webview_window("main")
+            .is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
+    let target = if external && prefs.paste {
+        platform::target()
+    } else {
+        None
+    };
+    publish(
+        app,
+        Live {
+            trial,
+            glow: prefs.glow,
+            palette: prefs.palette.clone(),
+            phase,
+            total,
+            serial,
+            external,
+            ..Live::default()
+        },
+    );
+    if external {
+        show_overlay(app);
+    }
+    state
+        .queue
+        .try_send(Job {
+            trial,
+            prefs,
+            hold,
+            file,
+            target,
+            stop,
+            external,
+            serial,
+        })
+        .map_err(|_| {
+            publish(
+                app,
+                Live {
+                    phase: "idle",
+                    serial,
+                    ..Live::default()
+                },
+            );
+            "Ошибка запуска распознавания".into()
+        })
+}
+
+#[tauri::command]
+fn record(app: AppHandle, cmd: String) -> Result<(), String> {
+    if !matches!(cmd.as_str(), "button" | "trial" | "stop" | "cancel") {
+        return Err("Неизвестная команда".into());
+    }
+    action(&app, &cmd)
+}
+
+struct EndCue(bool);
+impl Drop for EndCue {
+    fn drop(&mut self) {
+        if self.0 {
+            audio::cue(false);
+        }
+    }
+}
+
+fn begin<'a>(
+    engine: &'a Engine,
+    rate: u32,
+    prefs: &Preferences,
+) -> Result<sona::Dictation<'a>, String> {
+    let candidates = if prefs.language == "mixed" {
+        &prefs.mixed_languages
+    } else {
+        &prefs.auto_languages
+    };
+    engine.begin_with(
+        rate,
+        &prefs.language,
+        prefs.terms.clone(),
+        candidates.clone(),
+    )
+}
+fn capture<'a>(
+    app: &AppHandle,
+    engine: &'a Engine,
+    job: &Job,
+    live: &mut Live,
+) -> Result<Option<sona::Dictation<'a>>, String> {
+    if !platform::microphone() {
+        return Err(
+            "Разреши Sona доступ к микрофону в настройках конфиденциальности macOS.".into(),
+        );
+    }
+    if job.stop.try_recv().is_ok() {
+        return Ok(None);
+    }
+    let mic = audio::Capture::open(&job.prefs.microphone)?;
+    let mut session = begin(engine, mic.rate, &job.prefs)?;
+    mic.start()?;
+    let end_cue = EndCue(job.prefs.sounds);
+    if job.prefs.sounds {
+        audio::cue(true);
+    }
+    live.phase = "recording";
+    publish(app, live.clone());
+    let start = Instant::now();
+    let mut updated = Instant::now();
+    let mut last_audio = Instant::now();
+    let mut energy = 0f32;
+    let mut count = 0usize;
+    loop {
+        select_biased! {
+            recv(job.stop) -> cancel => {
+                if cancel.unwrap_or(true) {return Ok(None);}
+                break;
+            },
+            recv(mic.errors) -> error => return Err(error.unwrap_or_else(|_|"Микрофон недоступен".into())),
+            recv(mic.frames) -> chunk => {
+                let samples=chunk.map_err(|_|"Потеряно соединение с микрофоном")?;
+                last_audio=Instant::now();
+                energy += samples.iter().map(|x|x*x).sum::<f32>();
+                count += samples.len();
+                let text=session.push(&samples)?;
+                if updated.elapsed() >= Duration::from_millis(36) {
+                    let rms = (energy / count.max(1) as f32).sqrt();
+                    live.level=((rms - 0.002).max(0.) * 10.).min(1.);
+                    energy=0.;
+                    count=0;
+                    live.seconds=start.elapsed().as_secs();
+                    live.text=text.to_owned();
+                    publish(app,live.clone());
+                    updated=Instant::now();
+                }
+                if !job.hold && session.should_stop(job.prefs.auto_stop) {
+                    break;
+                }
+            },
+            default(Duration::from_millis(250)) => {
+                if last_audio.elapsed()>Duration::from_secs(5){return Err("От микрофона нет сигнала. Проверь устройство и разрешения.".into());}
+            }
+        }
+        if start.elapsed() >= Duration::from_secs(if job.trial { 20 } else { 600 }) {
+            break;
+        }
+    }
+    live.phase = "finishing";
+    live.seconds = start.elapsed().as_secs().max(1);
+    publish(app, live.clone());
+    let tail_frames = mic.drain();
+    drop(end_cue);
+    for tail in tail_frames {
+        session.push(&tail)?;
+    }
+    Ok(Some(session))
+}
+
+fn import_file<'a>(
+    app: &AppHandle,
+    engine: &'a Engine,
+    job: &Job,
+    live: &mut Live,
+    bytes: &[u8],
+) -> Result<Option<sona::Dictation<'a>>, String> {
+    let mut session = begin(engine, 16000, &job.prefs)?;
+    live.phase = "importing";
+    live.total = bytes.len().div_ceil(BYTES_PER_SECOND) as u64;
+    let mut processed = 0;
+    let mut updated = Instant::now();
+    for chunk in bytes.chunks(BYTES_PER_SECOND / 4) {
+        if job.stop.try_recv().is_ok() {
+            return Ok(None);
+        }
+        let samples: Vec<_> = chunk
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| i16::from_le_bytes(*b) as f32 / 32768.)
+            .collect();
+        let text = session.push(&samples)?;
+        processed += chunk.len();
+        if updated.elapsed() >= Duration::from_millis(100) {
+            live.seconds = (processed / BYTES_PER_SECOND) as u64;
+            live.text = text.to_owned();
+            publish(app, live.clone());
+            updated = Instant::now();
+        }
+    }
+    if job.stop.try_recv().is_ok() {
+        return Ok(None);
+    }
+    live.seconds = live.total;
+    live.phase = "finishing";
+    publish(app, live.clone());
+    Ok(Some(session))
+}
+
+fn record_loop(app: &AppHandle, engine: &Engine, job: &Job, live: &mut Live) -> Result<(), String> {
+    let session = match &job.file {
+        Some(bytes) => import_file(app, engine, job, live, bytes)?,
+        None => capture(app, engine, job, live)?,
+    };
+    let Some(session) = session else {
+        live.text.clear();
+        return Ok(());
+    };
+    let result = session.finish_with(job.prefs.clean_text, job.prefs.voice_layout)?;
+    live.text = result.text;
+    live.original = result.original;
+    if live.text.is_empty() {
+        live.note = "Речь не распознана".into();
+        return Ok(());
+    }
+    let mut warnings = Vec::new();
+    if job.prefs.history
+        && !job.trial
+        && let Err(e) = app.state::<AppState>().store.lock().unwrap().record(
+            &result.language,
+            live.seconds,
+            &live.text,
+            live.original.as_deref(),
+        )
+    {
+        warnings.push(format!("Не удалось сохранить запись. {e}"));
+    }
+    if job.external {
+        match platform::deliver(
+            &app.state::<platform::ClipboardState>(),
+            job.target.as_ref(),
+            job.prefs.paste,
+            &live.text,
+        ) {
+            Err(e) => warnings.push(format!("Не удалось скопировать. {e}")),
+            Ok(Some(note)) => warnings.push(note.into()),
+            Ok(None) => {}
+        }
+    }
+    live.note = warnings.join(" ");
+    Ok(())
+}
+
+fn worker(app: AppHandle, jobs: Receiver<Job>) {
+    let directory = if cfg!(debug_assertions) {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("models")
+    } else {
+        match app
+            .path()
+            .resolve("models", tauri::path::BaseDirectory::Resource)
+        {
+            Ok(p) => p,
+            Err(e) => {
+                publish(
+                    &app,
+                    Live {
+                        phase: "failed",
+                        note: e.to_string(),
+                        ..Live::default()
+                    },
+                );
+                return;
+            }
+        }
+    };
+    let engine = match Engine::with_packs(&directory, &app.state::<AppState>().extras) {
+        Ok(engine) => engine,
+        Err(e) => {
+            publish(
+                &app,
+                Live {
+                    phase: "failed",
+                    note: format!("Не удалось загрузить TinyASR. {e}"),
+                    ..Live::default()
+                },
+            );
+            return;
+        }
+    };
+    publish(
+        &app,
+        Live {
+            phase: "idle",
+            ..Live::default()
+        },
+    );
+    loop {
+        let job = match jobs.recv_timeout(Duration::from_secs(90)) {
+            Ok(job) => job,
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                engine.unload_extra();
+                continue;
+            }
+        };
+        let mut live = Live {
+            trial: job.trial,
+            glow: job.prefs.glow,
+            palette: job.prefs.palette.clone(),
+            external: job.external,
+            serial: job.serial,
+            ..Live::default()
+        };
+        if let Err(e) = record_loop(&app, &engine, &job, &mut live) {
+            live.note = e;
+            live.text.clear();
+        }
+        live.phase = "idle";
+        live.level = 0.;
+        let show_note = !live.note.is_empty();
+        publish(&app, live);
+        if job.external {
+            let handle = app.clone();
+            let serial = job.serial;
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(if show_note { 2800 } else { 720 }));
+                let state = handle.state::<AppState>();
+                let hide = {
+                    let c = state.control.lock().unwrap();
+                    c.live.serial == serial || !c.live.external
+                };
+                if hide && let Some(w) = handle.get_webview_window("overlay") {
+                    let _ = w.hide();
+                }
+            });
+        }
+    }
+}
+
+#[test]
+fn shortcuts_parse_and_repeat_terms_are_rejected() {
+    let mut prefs = Preferences::default();
+    for key in [
+        "Ctrl+Shift+Space",
+        "Alt+Shift+Space",
+        "Ctrl+Alt+D",
+        "Ctrl+Shift+F9",
+    ] {
+        prefs.shortcut = key.to_owned();
+        prefs.validate().unwrap();
+        key.parse::<tauri_plugin_global_shortcut::Shortcut>()
+            .unwrap();
+    }
+    prefs.terms = ["ГИТ", "гит"]
+        .map(|s| sona::Term {
+            language: String::new(),
+            spoken: s.into(),
+            written: "Git".into(),
+        })
+        .to_vec();
+    assert!(prefs.validate().is_err());
+}
+
+fn main() {
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(1).as_deref() == Some("--test-brave-paste") {
+        let pid = std::env::args()
+            .nth(2)
+            .and_then(|v| v.parse().ok())
+            .unwrap_or_default();
+        let token = std::env::args().nth(3).unwrap_or_default();
+        match platform::test_brave_paste(pid, &token) {
+            Ok(()) => println!("Paste command issued"),
+            Err(reason) => {
+                println!("Skipped: {reason}");
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    if std::env::args().any(|a| a == "--microphone-status") {
+        println!("microphone: {}", platform::microphone_status());
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    if std::env::args().any(|a| a == "--insertion-status") {
+        println!(
+            "accessibility: {}, scoped: {}, full: {}",
+            platform::access(),
+            platform::scoped(),
+            platform::full_access()
+        );
+        return;
+    }
+    let probe = std::env::args().any(|a| a == "--self-test");
+    let mut builder = tauri::Builder::default();
+    if !probe {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if args.iter().any(|a| a == "--toggle") {
+                let _ = action(app, "toggle");
+            } else {
+                show_main(app);
+            }
+        }));
+    }
+    builder
+        .plugin(tauri_plugin_autostart::init(
+            Default::default(),
+            Some(vec!["--hidden"]),
+        ))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _, event| {
+                    let _ = action(
+                        app,
+                        if event.state == ShortcutState::Pressed {
+                            "press"
+                        } else {
+                            "release"
+                        },
+                    );
+                })
+                .build(),
+        )
+        .setup(move |app| {
+            let store = if probe {
+                app.manage(Probe(std::sync::atomic::AtomicU8::new(0)));
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(14));
+                    eprintln!("Sona self-test timed out");
+                    handle.exit(2);
+                });
+                Store::open(std::path::Path::new(":memory:"))?
+            } else {
+                let dir = app.path().app_local_data_dir()?;
+                std::fs::create_dir_all(&dir)?;
+                Store::open(&dir.join("sona.sqlite"))?
+            };
+            let prefs = store.load()?;
+            let shortcut_error = if !probe && !platform::wayland() {
+                shortcut::register(app.handle(), &prefs.shortcut)
+                    .err()
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let (queue, jobs) = bounded(1);
+            let extras = if probe {
+                std::env::temp_dir().join(format!("sona-probe-{}", std::process::id()))
+            } else {
+                app.path().app_local_data_dir()?.join("packs")
+            };
+            app.manage(AppState {
+                extras,
+                download: Mutex::new(None),
+                store: Mutex::new(store),
+                control: Mutex::new(Control {
+                    editing_shortcut: false,
+                    live: Live {
+                        phase: "loading",
+                        ..Live::default()
+                    },
+                    hold: false,
+                    stop: None,
+                    shortcut_error,
+                }),
+                queue,
+            });
+            app.manage(platform::ClipboardState(Mutex::new(None)));
+            status::setup(app)?;
+            if !probe {
+                shortcut::sync_backup(app.handle(), &prefs.shortcut);
+            }
+            if std::env::args().any(|a| a == "--hidden")
+                && let Some(w) = app.get_webview_window("main")
+            {
+                w.hide()?;
+            }
+            if probe {
+                show_overlay(app.handle());
+            }
+            let handle = app.handle().clone();
+            std::thread::spawn(move || worker(handle, jobs));
+            Ok(())
+        })
+        .on_window_event(|w, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                if w.label() == "main" {
+                    let state = w.state::<AppState>();
+                    let local = {
+                        let mut c = state.control.lock().unwrap();
+                        c.editing_shortcut = false;
+                        !c.live.external && !matches!(c.live.phase, "idle" | "failed" | "finishing")
+                    };
+                    // Do not leave an invisible local microphone recording.
+                    // An external session remains controllable from the HUD.
+                    if local {
+                        let _ = action(w.app_handle(), "stop");
+                    }
+                }
+                let _ = w.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            snapshot,
+            install_pack,
+            cancel_pack,
+            remove_pack,
+            ui_ready,
+            record,
+            import_audio,
+            save_preferences,
+            shortcut_capture,
+            set_autostart,
+            history,
+            audio::microphones,
+            edit_entry,
+            delete_entry,
+            copy_text,
+            request_access,
+            open_access
+        ])
+        .build(tauri::generate_context!())
+        .expect("Не удалось запустить Sona")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                show_main(app);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
+}
+
+#[test]
+fn remove_shared_pack_keeps_data_and_resets_only_missing_languages() {
+    let extras = std::env::temp_dir().join(format!(
+        "sona-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&extras).unwrap();
+    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let mut prefs = store.load().unwrap();
+    prefs.favorites = vec!["fr".into(), "ru".into()];
+    prefs.auto_languages = vec!["de".into(), "uk".into()];
+    prefs.mixed_languages = vec!["fr".into(), "de".into()];
+    prefs.language = "de".into();
+    prefs.terms.push(sona::Term {
+        language: "de".into(),
+        spoken: "Test".into(),
+        written: "TEST".into(),
+    });
+    store.save(&prefs).unwrap();
+    store.record("fr", 2, "Bonjour", None).unwrap();
+    std::fs::write(packs::optional("fr-de").unwrap().file(&extras), b"test").unwrap();
+    let state = AppState {
+        extras: extras.clone(),
+        store: Mutex::new(store),
+        download: Mutex::new(None),
+        queue: bounded(1).0,
+        control: Mutex::new(Control {
+            editing_shortcut: false,
+            live: Live::default(),
+            stop: Some(bounded(1).0),
+            hold: false,
+            shortcut_error: String::new(),
+        }),
+    };
+    assert!(remove_from(&state, "fr-de").is_err());
+    state.control.lock().unwrap().stop = None;
+    assert!(remove_from(&state, packs::BASE).is_err());
+    remove_from(&state, "fr-de").unwrap();
+    let store = state.store.lock().unwrap();
+    let prefs = store.load().unwrap();
+    assert_eq!(prefs.language, "ru");
+    assert_eq!(prefs.auto_languages, ["uk"]);
+    assert_eq!(prefs.mixed_languages, ["ru", "en"]);
+    assert_eq!(prefs.favorites, ["ru"]);
+    assert_eq!(prefs.terms.len(), 1);
+    assert_eq!(store.history().unwrap().len(), 1);
+    std::fs::remove_dir(extras).unwrap();
+}

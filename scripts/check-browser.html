@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Sona · Проверка вставки</title>
+<style>
+:root{color-scheme:dark;font:16px/1.5 system-ui;background:#0d1415;color:#f4f8fa}
+body{max-width:620px;margin:9vh auto;padding:20px}
+header{color:#61e1b7;font-weight:650;font-size:20px}
+h1{font-size:30px;letter-spacing:-.03em;margin:28px 0 8px}
+p,small,output{color:#b4c3c4}
+section{margin:28px 0}
+textarea,div{display:block;width:100%;min-height:98px;padding:15px;box-sizing:border-box;font:inherit;background:#182526;border:1px solid #425052;border-radius:12px;margin:8px 0}
+:focus{outline:2px solid #61e1b7}
+output{font-size:14px}
+section:focus-within output,output.ok{color:#61e1b7}
+</style>
+<header>Sona</header>
+<h1>Проверка вставки в браузере</h1>
+<p>Поставь курсор в первое поле, удерживай Ctrl + Shift + Пробел и скажи «Проверка». Отпусти клавиши и дождись текста. Повтори во втором поле.</p>
+<section><label for="plain">Обычное текстовое поле</label><textarea id="plain" spellcheck="false"></textarea><output>Нажми внутри поля</output></section>
+<section><span id="name">Поле сообщения</span><div contenteditable="true" role="textbox" aria-labelledby="name" spellcheck="false"></div><output>Нажми внутри поля</output></section>
+<small>Страница работает локально. Она не отправляет и не сохраняет текст.</small>
+<script>
+for(const section of document.querySelectorAll('section')){
+ const field=section.querySelector('textarea,div'),out=section.querySelector('output')
+ let paste=false
+ function update(){
+ const filled=Boolean(field.value??field.textContent)
+ out.classList.toggle('ok',filled)
+ out.textContent=filled?(paste?'Текст появился через буфер обмена':'Текст появился в поле'):field===document.activeElement?'Курсор в поле. Можно диктовать':'Нажми внутри поля'
+ if(!filled)paste=false
+ }
+ field.onpaste=()=>{paste=true}
+ field.onfocus=field.onblur=field.oninput=update
+ new MutationObserver(update).observe(field,{childList:true,subtree:true,characterData:true})
+}
+</script>
+</html>

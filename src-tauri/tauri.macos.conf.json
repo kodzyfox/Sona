@@ -1,0 +1,37 @@
+{
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Sona",
+        "width": 1040,
+        "height": 730,
+        "minWidth": 820,
+        "minHeight": 590,
+        "center": true,
+        "backgroundColor": "#121315",
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "theme": "Dark"
+      },
+      {
+        "label": "overlay",
+        "url": "index.html#overlay",
+        "title": "Sona · Диктовка",
+        "width": 320,
+        "height": 110,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "focus": false,
+        "focusable": false,
+        "visible": false,
+        "resizable": false,
+        "skipTaskbar": true,
+        "alwaysOnTop": true,
+        "visibleOnAllWorkspaces": true,
+        "theme": "Dark"
+      }
+    ]
+  }
+}
