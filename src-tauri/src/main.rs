@@ -210,6 +210,7 @@ struct Snapshot {
     backup: bool,
     platform: &'static str,
     wayland: bool,
+    toggle_command: Option<String>,
 }
 
 fn publish(app: &AppHandle, live: Live) {
@@ -270,6 +271,15 @@ fn snapshot(app: AppHandle, state: State<AppState>) -> Result<Snapshot, String> 
         shortcut_error: c.shortcut_error.clone(),
         platform: std::env::consts::OS,
         wayland: platform::wayland(),
+        #[cfg(target_os = "linux")]
+        toggle_command: app
+            .env()
+            .appimage
+            .as_deref()
+            .and_then(|path| path.to_str())
+            .map(toggle_command),
+        #[cfg(not(target_os = "linux"))]
+        toggle_command: None,
     })
 }
 
@@ -1304,14 +1314,9 @@ fn main() {
             }
         }));
     }
-    builder
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(updates::Pending::default())
-        .plugin(tauri_plugin_autostart::init(
-            Default::default(),
-            Some(vec!["--hidden"]),
-        ))
-        .plugin(
+    // Wayland uses the compositor's shortcut for --toggle, including without XWayland.
+    if !platform::wayland() {
+        builder = builder.plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _, event| {
                     let _ = action(
@@ -1324,7 +1329,15 @@ fn main() {
                     );
                 })
                 .build(),
-        )
+        );
+    }
+    builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Pending::default())
+        .plugin(tauri_plugin_autostart::init(
+            Default::default(),
+            Some(vec!["--hidden"]),
+        ))
         .setup(move |app| {
             let mut store = if probe {
                 app.manage(Probe(std::sync::atomic::AtomicU8::new(0)));
@@ -1520,4 +1533,18 @@ fn remove_shared_pack_keeps_data_and_resets_only_missing_languages() {
     assert_eq!(prefs.terms.len(), 1);
     assert_eq!(store.history().unwrap().len(), 1);
     std::fs::remove_dir(extras).unwrap();
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn toggle_command(path: &str) -> String {
+    // Quote the portable executable as one argument in desktop shortcut editors.
+    format!("'{}' --toggle", path.replace('\'', "'\\''"))
+}
+
+#[test]
+fn portable_shortcut_quotes_path() {
+    assert_eq!(
+        toggle_command("/home/Jo's Apps/Sona.AppImage"),
+        r"'/home/Jo'\''s Apps/Sona.AppImage' --toggle"
+    );
 }

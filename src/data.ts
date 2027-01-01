@@ -78,6 +78,7 @@ export interface Snapshot {
   autostart: boolean;
   shortcutError: string;
   wayland: boolean;
+  toggleCommand?: string | null;
   platform: string;
 }
 export const initial: Live = {

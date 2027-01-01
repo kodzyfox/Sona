@@ -133,6 +133,7 @@
   $effect(() => applyPalette(theme));
   let platform = $state(''),
     wayland = $state(false),
+    toggleCommand = $state('sona --toggle'),
     access = $state(true),
     full = $state(false),
     micStatus = $state('unknown'),
@@ -484,6 +485,7 @@
     if (!s.selfTest) initializeLanguage(s.prefs.onboarded);
     platform = s.platform;
     wayland = s.wayland;
+    toggleCommand = s.toggleCommand || 'sona --toggle';
     applyAccess(s);
     autostart = s.autostart;
     shortcutError = s.shortcutError;
@@ -705,11 +707,13 @@
     <div class="option">
       <div>
         <strong>{tr('Сочетание клавиш')}</strong><small
-          >{tr('В настройках системы назначь команду')} <code>sona --toggle</code>{tr(
+          >{tr('В настройках системы назначь команду')} <code style="overflow-wrap:anywhere">{toggleCommand}</code>{tr(
             '. Sona должна быть запущена.',
           )}</small
         >
+        <small>{tr('В Wayland текст копируется в буфер для ручной вставки.')}</small>
       </div>
+      {@render copyButton(toggleCommand, -12)}
     </div>
   {:else}
     <Shortcuts
@@ -1162,7 +1166,7 @@
                   <h3>{tr('В других приложениях')}</h3>
                   <p>
                     {wayland
-                      ? tr('Назначь в системе сочетание клавиш для sona --toggle.')
+                      ? tr('Назначь в системе сочетание клавиш для sona --toggle.').replace('sona --toggle', toggleCommand)
                       : tr('Поставь курсор в поле ввода и используй сочетание клавиш.')}
                     {prefs.paste && !wayland
                       ? tr('После остановки записи Sona вставит текст, если поле доступно.')

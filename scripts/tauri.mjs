@@ -15,3 +15,16 @@ const child = spawnSync(process.execPath, ['node_modules/@tauri-apps/cli/tauri.j
 });
 if (child.error) throw child.error;
 process.exitCode = child.status ?? 1;
+
+// Exercise both portable and Debian bundles on the Linux build runner.
+if (
+  child.status === 0 &&
+  process.platform === 'linux' &&
+  env.GITHUB_ACTIONS === 'true' &&
+  args[0] === 'build' &&
+  args.includes('deb,appimage')
+) {
+  const tests = spawnSync('bash', ['scripts/test-linux-packages.sh'], { env, stdio: 'inherit' });
+  if (tests.error) throw tests.error;
+  process.exitCode = tests.status ?? 1;
+}
