@@ -243,6 +243,27 @@ h1 b {
   letter-spacing: -0.02em;
   white-space: nowrap;
 }
+.linux-downloads {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+  color: #b1b0b9;
+  font-size: 0.875rem;
+}
+.linux-downloads a {
+  pointer-events: auto;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #202024;
+  color: #fafafa;
+}
+.linux-downloads a:hover,
+.linux-downloads a:focus-visible {
+  color: var(--accent);
+}
 .mac {
   background: #fafafa;
   color: #111113;

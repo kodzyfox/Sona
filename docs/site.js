@@ -1,4 +1,4 @@
-import { copy } from './copy.js?v=3';
+import { copy } from './copy.js?v=4';
 import { wave } from './wave.js?v=2';
 const $ = (q) => document.querySelector(q);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -11,7 +11,7 @@ const dropdown = $('#language'),
   viewer = $('#viewer'),
   video = $('video');
 const files = ['dictation', 'dictionary', 'statistics', 'palettes'];
-$('#more').append($('.downloads').cloneNode(true));
+$('#more').append($('.downloads').cloneNode(true), $('.linux-downloads').cloneNode(true));
 function language() {
   let saved;
   try {
@@ -98,15 +98,9 @@ function render() {
   );
   show(page);
   $('#questions').replaceChildren(
-    ...strings.questions.map(([title, text], i) => {
+    ...strings.questions.map(([title, text]) => {
       const d = node('details', '');
       d.append(node('summary', title), node('p', text));
-      if (i === strings.questions.length - 1) {
-        const l = node('a', 'Linux · GitHub Actions ↗');
-        l.href = 'https://github.com/kodzyfox/Sona/actions/workflows/build-linux.yml';
-        l.style.textDecoration = 'underline';
-        d.lastChild.append(document.createElement('br'), l);
-      }
       return d;
     }),
   );

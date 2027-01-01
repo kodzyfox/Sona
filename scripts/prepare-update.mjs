@@ -34,7 +34,9 @@ for (let i = 0; i < args.length; i += 2) {
     throw new Error('Unexpected signing key or version in ' + file + '.sig');
   }
   mkdirSync(directory, { recursive: true });
-  const name = 'Sona-' + version + '-' + target + suffix;
+  const name = 'Sona-' + version + '-' + target.replace(/-(appimage|deb)$/, '') + suffix;
+  if (Object.values(platforms).some((entry) => entry.url.endsWith('/' + name)))
+    throw new Error('Duplicate bundle filename: ' + name);
   copyFileSync(file, join(directory, name));
   platforms[target] = {
     signature,

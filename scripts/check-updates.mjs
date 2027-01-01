@@ -38,7 +38,7 @@ for (const target of new Set([...Object.keys(platforms), ...required])) {
         '/Sona-' +
         version +
         '-' +
-        target +
+        target.replace(/-(appimage|deb)$/, '') +
         suffix,
     );
     const [, encoded, comment, globalSig] = decode(signature).toString().split(/\r?\n/);

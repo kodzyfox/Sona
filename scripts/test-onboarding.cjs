@@ -29,7 +29,8 @@ async function test() {
       });
     });
     await p.addInitScript(() => {
-      const platform = location.search.slice(1) || 'macos';
+      const portable = location.search === '?appimage';
+      const platform = portable ? 'linux' : location.search.slice(1) || 'macos';
       const live = {
         phase: 'idle',
         text: '',
@@ -73,6 +74,7 @@ async function test() {
         backup: true,
         shortcutError: '',
         wayland: platform === 'linux',
+        toggleCommand: portable ? "'/home/user/My Apps/Sona.AppImage' --toggle" : null,
         microphoneStatus: 'denied',
       };
       let callbacks = [],
@@ -86,6 +88,7 @@ async function test() {
         unregisterCallback() {},
         invoke: async (cmd, p) => {
           window.calls.push(cmd);
+          if (cmd === 'copy_text') window.copiedCommand = p.text;
           if (cmd === 'plugin:event|listen' && p.event === 'session')
             session = callbacks[p.handler];
           if (cmd.includes('version')) return '1.2.0';
@@ -251,7 +254,7 @@ async function test() {
     assert.equal(await lang(), 'ru');
     assert.equal(await d.count(), 0);
     console.log('Russian wizard, custom shortcut and saved language OK');
-    for (const os of ['windows', 'linux']) {
+    for (const os of ['windows', 'linux', 'appimage']) {
       await p.evaluate(() => localStorage.clear());
       await p.goto(url + '?' + os);
       await d.waitFor();
@@ -261,7 +264,12 @@ async function test() {
         await d.locator('.pick-trigger').click();
         await d.getByRole('menuitemradio').first().click();
         assert.equal((await prefs()).shortcut, 'ControlRight');
-      } else await d.getByText('sona --toggle').waitFor();
+      } else {
+        const command = os === 'linux' ? 'sona --toggle' : "'/home/user/My Apps/Sona.AppImage' --toggle";
+        assert.equal(await d.locator('code').innerText(), command);
+        await d.locator('button.copy').click();
+        assert.equal(await p.evaluate(() => window.copiedCommand), command);
+      }
       await d.locator(':scope > .dialog-actions .plain').click();
       await d.waitFor({ state: 'hidden' });
       assert((await prefs()).onboarded);
