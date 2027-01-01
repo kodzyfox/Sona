@@ -64,6 +64,7 @@ export interface Live {
   serial: number;
 }
 export interface Snapshot {
+  settingsRecovered: boolean;
   installed: Record<string, number>;
   engines: string[];
   prefs: Prefs;

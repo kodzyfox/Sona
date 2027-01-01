@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tr } from './locale.svelte';
+  import { tr, ui } from './locale.svelte';
 
   import { invoke } from '@tauri-apps/api/core';
   import { ArrowUpRight } from '@lucide/svelte';
@@ -17,7 +17,7 @@
     editors = [];
     message = '';
     try {
-      const result = await invoke<number>('request_access', { all });
+      const result = await invoke<number>('request_access', { all, english: ui.language === 'en' });
       if (result === 2) return;
       await refresh();
       message =

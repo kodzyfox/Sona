@@ -4,5 +4,5 @@
   <key>NSHumanReadableCopyright</key>
   <string>by Kodzy</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Sona использует микрофон для локальной диктовки. Аудио не сохраняется.</string>
+  <string>Sona uses the microphone for on-device dictation. Audio is not saved.</string>
 </dict></plist>

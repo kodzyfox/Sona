@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tr, ui, chooseLanguage } from './locale.svelte';
+  import { tr, ui, chooseLanguage, initializeLanguage } from './locale.svelte';
 
   import { listen } from '@tauri-apps/api/event';
   import { onMount, tick } from 'svelte';
@@ -111,7 +111,7 @@
     palette: paletteFor().id,
     onboarded: false,
     microphone: '',
-    language: 'ru',
+    language: 'en',
     hold: true,
     shortcut: shortcuts[0],
     history: true,
@@ -206,7 +206,8 @@
       query ? s.some((word) => word.toLocaleLowerCase().includes(query)) : tab === i,
     ),
   );
-  let welcome = $state(false);
+  let welcome = $state(false),
+    settingsRecovered = $state(false);
   async function finishWelcome() {
     if (!prefs.onboarded) await update({ onboarded: true });
     welcome = false;
@@ -480,6 +481,7 @@
   }
   async function load() {
     const s = await snapshot();
+    if (!s.selfTest) initializeLanguage(s.prefs.onboarded);
     platform = s.platform;
     wayland = s.wayland;
     applyAccess(s);
@@ -498,6 +500,7 @@
     await refreshHistory();
     unsaved = !s.live.trial && !!s.live.text && (!prefs.history || !!s.live.recovered);
     selfTest = s.selfTest;
+    settingsRecovered = !!s.settingsRecovered;
     welcome = !s.selfTest && !s.prefs.onboarded;
     if (!s.selfTest) {
       version = await getVersion().catch(() => '');
@@ -1615,13 +1618,18 @@
 {/if}
 {#if welcome}
   <Welcome
-    {interfaceLanguage}
+    {settingsRecovered}
+    bind:installed
+    save={update}
+    {wayland}
+    {micStatus}
+    {deviceError}
     {prefs}
     {live}
     {active}
     {saving}
-    mic={micSelect}
-    language={langSelect}
+    {mics}
+    {microphones}
     {hotkey}
     {permissions}
     needsAccess={mac && ((prefs.paste && !access) || localFn)}

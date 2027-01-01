@@ -1,9 +1,15 @@
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { tr, ui } from './locale.svelte';
 import manifest from '../src-tauri/src/catalog.json';
 
 export const packs = manifest.packs;
 export const base = 'en-ru-uk';
 export type Installed = Record<string, number>;
+export function installPack(id: string, report: (n: number) => void) {
+  const progress = new Channel<number>();
+  progress.onmessage = report;
+  return invoke<Installed>('install_pack', { id, progress });
+}
 const names = new Intl.DisplayNames('ru', { type: 'language' });
 const english = new Intl.DisplayNames('en', { type: 'language' });
 const variants: Record<string, string> = {

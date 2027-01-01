@@ -87,19 +87,19 @@ int sona_editor_status(const char *identifier) {
 }
 
 // Only called from explicit user actions. Prompt delivery is asynchronous.
-int sona_request_access(bool all) {
+int sona_request_access(bool all, bool english) {
     @autoreleasepool {
         if (![NSThread isMainThread]) {
             __block int result;
-            dispatch_sync(dispatch_get_main_queue(), ^{ result = sona_request_access(all); });
+            dispatch_sync(dispatch_get_main_queue(), ^{ result = sona_request_access(all, english); });
             return result;
         }
         if (all) return checkAX(sona_scoped() ? allTarget() : nil, YES);
         if (!sona_scoped()) return -1;
         NSOpenPanel *panel = [NSOpenPanel openPanel];
         panel.directoryURL = [NSURL fileURLWithPath:@"/Applications"];
-        panel.message = @"Выбери приложение, куда Sona будет вставлять текст.";
-        panel.prompt = @"Выбрать";
+        panel.message = english ? @"Choose an app where Sona can insert text." : @"Выбери приложение, куда Sona будет вставлять текст.";
+        panel.prompt = english ? @"Choose" : @"Выбрать";
         panel.canChooseDirectories = NO;
         panel.canChooseFiles = YES;
 #pragma clang diagnostic push
@@ -128,6 +128,15 @@ static id attribute(AXUIElementRef element, CFStringRef name) {
     return CFBridgingRelease(value);
 }
 
+static bool isElement(id value) {
+    return value && CFGetTypeID((__bridge CFTypeRef)value) == AXUIElementGetTypeID();
+}
+
+static NSArray *menuChildren(AXUIElementRef element) {
+    id children = attribute(element, kAXChildrenAttribute);
+    return [children isKindOfClass:NSArray.class] ? children : nil;
+}
+
 static bool chromiumBrowser(NSString *bundle) {
     return [bundle isEqual:@"com.brave.Browser"] || [bundle isEqual:@"com.google.Chrome"] ||
            [bundle isEqual:@"com.microsoft.edgemac"] || [bundle isEqual:@"org.chromium.Chromium"] ||
@@ -135,17 +144,21 @@ static bool chromiumBrowser(NSString *bundle) {
 }
 
 static bool webEditor(NSString *bundle) {
-    return chromiumBrowser(bundle) || [bundle isEqual:@"com.apple.Safari"] ||
-        [bundle isEqual:@"com.microsoft.VSCode"] || [bundle isEqual:@"com.hnc.Discord"];
+    return chromiumBrowser(bundle) || (bundle && [@[
+        @"com.apple.Safari", @"org.mozilla.firefox", @"com.microsoft.VSCode",
+        @"com.microsoft.VSCodeInsiders", @"com.google.antigravity-ide", @"com.hnc.Discord",
+        @"dev.vencord.vesktop", @"com.tinyspeck.slackmacgap", @"notion.id", @"com.microsoft.teams2"
+    ] containsObject:bundle]);
 }
 
 static bool testBrowser(int pid) {
     NSString *bundle = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier;
-    return [bundle isEqual:@"com.brave.Browser"] || [bundle isEqual:@"com.google.Chrome"];
+    return [bundle isEqual:@"com.brave.Browser"] || [bundle isEqual:@"com.google.Chrome"] ||
+        [bundle isEqual:@"com.apple.Safari"];
 }
 
 // Integration test only. Restrict clipboard writes to the dedicated test
-// window in the supplied Brave process. Do not return or log window titles.
+// window in the supplied browser process. Do not return or log window titles.
 bool sona_brave_test_window(int pid, const char *token) {
     @autoreleasepool {
         if (pid <= 0 || !token || pid != sona_target() || !testBrowser(pid) || !sona_target_access(pid))
@@ -155,10 +168,10 @@ bool sona_brave_test_window(int pid, const char *token) {
         AXUIElementSetMessagingTimeout(app, 0.4f);
         id window = attribute(app, kAXFocusedWindowAttribute);
         CFRelease(app);
-        if (!window) return false;
+        if (!isElement(window)) return false;
         NSString *title = attribute((__bridge AXUIElementRef)window, kAXTitleAttribute);
         NSString *prefix = [NSString stringWithFormat:@"Sona Paste Test %s", token];
-        return [title hasPrefix:prefix] && pid == sona_target();
+        return [title isKindOfClass:NSString.class] && [title hasPrefix:prefix] && pid == sona_target();
     }
 }
 
@@ -228,6 +241,7 @@ static id findField(int pid, bool starting, AXError *status) {
             AXUIElementSetAttributeValue(app, CFSTR("AXEnhancedUserInterface"), kCFBooleanTrue);
         }
         id window = attribute(app, kAXFocusedWindowAttribute);
+        if (!isElement(window)) window = nil;
         if (window) field = readFocus((__bridge AXUIElementRef)window, status);
         if (!field && pid == sona_target()) field = readFocus(app, status);
         if (!field && warm && window && pid == sona_target() &&
@@ -286,9 +300,12 @@ static enum FieldResult insertInField(int pid, void *saved, NSString *text) {
     NSString *subrole = attribute(field, kAXSubroleAttribute);
     if ([subrole isEqual:(__bridge NSString *)kAXSecureTextFieldSubrole] ||
         [attribute(field, CFSTR("AXProtectedContent")) isEqual:@YES]) return ProtectedField;
-    if (!role ||
+    if (![role isKindOfClass:NSString.class] ||
         [attribute(field, kAXEnabledAttribute) isEqual:@NO]) return NotEditable;
 
+    if ([role isEqual:(__bridge NSString *)kAXButtonRole] ||
+        [role isEqual:(__bridge NSString *)kAXStaticTextRole] ||
+        [role isEqual:@"AXLink"]) return NotEditor;
     Boolean writable = false;
     AXError check = AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute, &writable);
     if (check == kAXErrorAPIDisabled) return AccessDenied;
@@ -335,21 +352,30 @@ static id pasteCommand(int pid) {
     AXUIElementSetMessagingTimeout(app, 0.15f);
     id bar = attribute(app, kAXMenuBarAttribute);
     CFRelease(app);
-    if (!bar) return nil;
-    for (id heading in attribute((__bridge AXUIElementRef)bar, kAXChildrenAttribute)) {
+    if (!isElement(bar)) return nil;
+    for (id heading in menuChildren((__bridge AXUIElementRef)bar)) {
+        if (!isElement(heading)) continue;
         AXUIElementRef h = (__bridge AXUIElementRef)heading;
         NSString *name = attribute(h, kAXTitleAttribute);
-        if (!([name isEqual:@"Edit"] || [name isEqual:@"Правка"] || [name isEqual:@"Редактирование"])) continue;
-        id menu = [attribute(h, kAXChildrenAttribute) firstObject];
-        if (!menu) return nil;
-        for (id item in attribute((__bridge AXUIElementRef)menu, kAXChildrenAttribute)) {
+        if (!name || ![@[@"Edit", @"Правка", @"Редактирование", @"Bearbeiten", @"Édition",
+                       @"Edición", @"Редагування"] containsObject:name]) continue;
+        id menu = menuChildren(h).firstObject;
+        if (!isElement(menu)) return nil;
+        for (id item in menuChildren((__bridge AXUIElementRef)menu)) {
+            if (!isElement(item)) continue;
             AXUIElementRef entry = (__bridge AXUIElementRef)item;
-            NSString *key = attribute(entry, kAXMenuItemCmdCharAttribute);
-            if (![[key uppercaseString] isEqual:@"V"] && ![[key uppercaseString] isEqual:@"М"] &&
-                ![attribute(entry, kAXMenuItemCmdVirtualKeyAttribute) isEqual:@(kVK_ANSI_V)]) continue;
-            if (![attribute(entry, kAXMenuItemCmdModifiersAttribute) isEqual:@0]) continue;
             NSString *title = attribute(entry, kAXTitleAttribute);
-            if (!([title isEqual:@"Paste"] || [title isEqual:@"Вставить"])) continue;
+            if (!title || ![@[@"Paste", @"Вставить", @"Einsetzen", @"Coller", @"Pegar",
+                            @"Вставити"] containsObject:title]) continue;
+            // Safari exposes a stable identifier even when no Cmd+V metadata
+            // is published. Do not select ForcePaste or PasteAndMatchStyle.
+            if (![attribute(entry, kAXIdentifierAttribute) isEqual:@"Paste"]) {
+                NSString *key = attribute(entry, kAXMenuItemCmdCharAttribute);
+                if (![key isKindOfClass:NSString.class]) key = nil;
+                if (![[key uppercaseString] isEqual:@"V"] && ![[key uppercaseString] isEqual:@"М"] &&
+                    ![attribute(entry, kAXMenuItemCmdVirtualKeyAttribute) isEqual:@(kVK_ANSI_V)]) continue;
+                if (![attribute(entry, kAXMenuItemCmdModifiersAttribute) isEqual:@0]) continue;
+            }
             if ([attribute(entry, kAXEnabledAttribute) isEqual:@YES]) return item;
         }
     }
@@ -371,16 +397,20 @@ bool sona_paste(int pid, void *field, NSInteger revision) {
         if (route != UsePaste && route != MenuOnly) return false;
         id paste = pasteCommand(pid);
         if (insertInField(pid, field, nil) != route || pid != sona_target() ||
+            (CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState) & modifiers) ||
             revision != NSPasteboard.generalPasteboard.changeCount) return false;
         if (paste) {
             AXError result = AXUIElementPerformAction((__bridge AXUIElementRef)paste, kAXPressAction);
             if (result == kAXErrorSuccess) return true;
             if (result != kAXErrorActionUnsupported && result != kAXErrorNotImplemented) return false;
         }
-        if (route == MenuOnly || !CGPreflightPostEventAccess()) return false;
+        // An unsupported menu action may return after focus has moved within the app.
+        if (route == MenuOnly || !CGPreflightPostEventAccess() ||
+            (paste && insertInField(pid, field, nil) != UsePaste)) return false;
         CGEventRef down = CGEventCreateKeyboardEvent(NULL, kVK_ANSI_V, true);
         CGEventRef up = CGEventCreateKeyboardEvent(NULL, kVK_ANSI_V, false);
         bool sent = down && up && pid == sona_target() &&
+            !(CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState) & modifiers) &&
             revision == NSPasteboard.generalPasteboard.changeCount;
         if (sent) {
             CGEventSetFlags(down, kCGEventFlagMaskCommand);

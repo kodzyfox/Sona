@@ -27,7 +27,7 @@ async function test() {
     await page.goto(pathToFileURL(path.resolve(__dirname, 'check-browser.html')).href);
     const pid = server.process().pid;
     let passed = 0;
-    const fields = ['textarea', '[contenteditable]'];
+    const fields = ['textarea', '[contenteditable]', 'input'];
     if (process.argv.includes('--message-first')) fields.reverse();
     for (const selector of fields) {
       const token = randomUUID().replaceAll('-', '');
@@ -37,6 +37,17 @@ async function test() {
       await page.bringToFront();
       const field = page.locator(selector);
       await field.click();
+      await field.evaluate((e) => {
+        e.dataset.pastes = '0';
+        e.addEventListener(
+          'paste',
+          () => (e.dataset.pastes = String(Number(e.dataset.pastes) + 1)),
+        );
+      });
+      if (selector === 'input') {
+        await field.fill('A … B');
+        await field.evaluate((e) => e.setSelectionRange(2, 3));
+      }
       await page.waitForTimeout(800);
       assert(await field.evaluate((e) => e === document.activeElement));
       const log = path.join(dir, token + '.log');
@@ -58,15 +69,19 @@ async function test() {
       );
       await page.waitForTimeout(900);
       const result = await field.evaluate((e) => ({
-        ok: (e.value ?? e.textContent) === 'Проверка Sona',
+        ok:
+          (e.value ?? e.textContent) ===
+          (e.tagName === 'INPUT' ? 'A Проверка Sona B' : 'Проверка Sona'),
+        once: e.dataset.pastes === '1',
         paste: e.nextElementSibling.textContent.includes('буфер'),
       }));
       console.log(selector, fs.readFileSync(log, 'utf8').trim(), result);
-      if (result.ok && result.paste) passed++;
+      if (result.ok && result.paste && result.once) passed++;
     }
-    assert.equal(passed, 2);
+    assert.equal(passed, fields.length);
   } finally {
     await server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 test().catch((error) => {

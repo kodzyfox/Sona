@@ -13,7 +13,9 @@ struct Toggle(
 
 #[tauri::command]
 pub fn set_ui_language(app: AppHandle, english: bool) -> tauri::Result<()> {
-    let tray = app.state::<Toggle>();
+    let Some(tray) = app.try_state::<Toggle>() else {
+        return Ok(());
+    };
     tray.2.store(english, Ordering::Relaxed);
     for (id, ru, en) in [
         ("open", "Открыть Sona", "Open Sona"),
@@ -61,15 +63,15 @@ fn template() -> tauri::image::Image<'static> {
 }
 
 pub fn setup(app: &tauri::App) -> tauri::Result<()> {
-    let toggle = MenuItem::with_id(app, "toggle", "Подготовка…", false, None::<&str>)?;
+    let toggle = MenuItem::with_id(app, "toggle", "Preparing…", false, None::<&str>)?;
     let menu = MenuBuilder::new(app)
         .item(&toggle)
         .separator()
-        .text("open", "Открыть Sona")
-        .text("preferences", "Настройки…")
-        .text("updates", "Проверить обновления…")
+        .text("open", "Open Sona")
+        .text("preferences", "Settings…")
+        .text("updates", "Check for Updates…")
         .separator()
-        .text("quit", "Выйти из Sona")
+        .text("quit", "Quit Sona")
         .build()?;
     let tray = TrayIconBuilder::with_id("sona");
     #[cfg(target_os = "macos")]
@@ -100,7 +102,7 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
             _ => {}
         })
         .build(app)?;
-    app.manage(Toggle(toggle, menu, AtomicBool::new(false)));
+    app.manage(Toggle(toggle, menu, AtomicBool::new(true)));
     Ok(())
 }
 
@@ -112,7 +114,9 @@ pub fn update(app: &AppHandle, phase: &str) {
         "failed" => ("Диктовка недоступна", false),
         _ => ("Подготовка…", false),
     };
-    let tray = app.state::<Toggle>();
+    let Some(tray) = app.try_state::<Toggle>() else {
+        return;
+    };
     let item = &tray.0;
     let label = if tray.2.load(Ordering::Relaxed) {
         match phase {

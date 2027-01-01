@@ -33,7 +33,10 @@ static BOOL trusted = YES, enabled = YES, secure, testWritable = YES;
 static AXError writeResult = kAXErrorSuccess;
 static NSString *written;
 static unsigned writes;
-static AXUIElementRef focused;
+static AXUIElementRef focused, bar, edit, menu, pasteItem;
+static CFStringRef commandID;
+static BOOL malformed, badKey, changeAfterPress;
+static CFStringRef editName = CFSTR("Правка"), pasteName = CFSTR("Вставить");
 static CFStringRef role;
 
 @interface TestWorkspace : NSObject
@@ -50,14 +53,15 @@ static AXError readAttribute(AXUIElementRef element, CFStringRef attr, CFTypeRef
         *value = cold || (delayed && ++reads < 5) ? NULL : focused; cold = NO;
     }
     else if (CFEqual(attr, kAXFocusedWindowAttribute)) *value = delayed ? focused : NULL;
-    else if (CFEqual(attr, kAXMenuBarAttribute)) *value = menuEnabled ? CFSTR("bar") : NULL;
+    else if (CFEqual(attr, kAXMenuBarAttribute)) *value = menuEnabled ? bar : NULL;
     else if (CFEqual(attr, kAXChildrenAttribute)) {
-        id node = (__bridge id)element;
-        NSString *child = [node isEqual:@"bar"] ? @"edit" : [node isEqual:@"edit"] ? @"menu" : @"paste";
-        *value = CFBridgingRetain(@[child]); return kAXErrorSuccess;
+        AXUIElementRef child = element == bar ? edit : element == edit ? menu : pasteItem;
+        *value = CFBridgingRetain(malformed ? (id)@7 : @[(__bridge id)child]); return kAXErrorSuccess;
     }
-    else if (CFEqual(attr, kAXTitleAttribute)) *value = CFEqual(element,CFSTR("edit")) ? CFSTR("Правка") : CFSTR("Вставить");
-    else if (CFEqual(attr, kAXMenuItemCmdCharAttribute)) *value = CFSTR("V");
+    else if (CFEqual(attr, kAXTitleAttribute)) *value = element == edit ? editName : pasteName;
+    else if (CFEqual(attr, kAXIdentifierAttribute)) *value = commandID;
+    else if (CFEqual(attr, kAXMenuItemCmdCharAttribute)) *value = badKey ? (CFTypeRef)kCFBooleanTrue : CFSTR("V");
+    else if (CFEqual(attr, kAXMenuItemCmdVirtualKeyAttribute)) *value = NULL;
     else if (CFEqual(attr, kAXMenuItemCmdModifiersAttribute)) *value = (__bridge CFTypeRef)@0;
     else if (CFEqual(attr, CFSTR("AXProtectedContent")) || CFEqual(attr, CFSTR("AXEditable")) ||
              CFEqual(attr, kAXInsertionPointLineNumberAttribute)) *value = NULL;
@@ -85,7 +89,7 @@ static AXError writeAttribute(AXUIElementRef element, CFStringRef attr, CFTypeRe
 #define AXIsProcessTrusted() trusted
 #define AXIsProcessTrustedWithOptions(opts) trusted
 #define CGPreflightPostEventAccess() true
-#define AXUIElementPerformAction(el,action) (++presses,pressResult)
+#define AXUIElementPerformAction(el,action) (++presses, focused = changeAfterPress ? bar : focused, pressResult)
 #define AXUIElementCreateApplication(pid) AXUIElementCreateSystemWide()
 #define AXUIElementSetMessagingTimeout(element, timeout) ((void)0)
 #define AXUIElementCopyAttributeValue readAttribute
@@ -102,6 +106,10 @@ int main(void) {
     @autoreleasepool {
         role = kAXTextAreaRole;
         focused = AXUIElementCreateSystemWide();
+        bar = AXUIElementCreateApplication(getpid());
+        edit = AXUIElementCreateApplication(getpid());
+        menu = AXUIElementCreateApplication(getpid());
+        pasteItem = AXUIElementCreateApplication(getpid());
         int failure = 0;
         trusted = NO;
         assert(!sona_capture_field(123, &failure));
@@ -127,7 +135,10 @@ int main(void) {
         assert(sona_paste(123,saved,revision) && presses == 1 && posts == 0);
         presses = 0;
         menuEnabled = NO;
-        for (NSString *bundle in @[@"com.google.Chrome", @"com.apple.Safari", @"com.hnc.Discord", @"com.microsoft.VSCode"]) {
+        for (NSString *bundle in @[@"com.google.Chrome", @"com.apple.Safari", @"com.hnc.Discord", @"com.microsoft.VSCode",
+            @"com.microsoft.edgemac", @"org.chromium.Chromium", @"company.thebrowser.Browser",
+            @"org.mozilla.firefox", @"com.microsoft.VSCodeInsiders", @"com.google.antigravity-ide",
+            @"dev.vencord.vesktop", @"com.tinyspeck.slackmacgap", @"notion.id", @"com.microsoft.teams2"]) {
             bundleID = bundle;
             assert(ATTEMPT() == UsePaste && writes == 0);
             menuEnabled = YES;
@@ -135,7 +146,9 @@ int main(void) {
             menuEnabled = NO;
             presses = 0;
         }
-        for (NSString *bundle in @[@"com.microsoft.Word", @"ru.keepcoder.Telegram", @"com.tdesktop.Telegram"]) {
+        for (NSString *bundle in @[@"com.microsoft.Word", @"ru.keepcoder.Telegram", @"com.tdesktop.Telegram",
+            @"org.telegram.desktop", @"com.apple.MobileSMS", @"com.apple.mail", @"com.apple.Notes",
+            @"com.apple.iWork.Pages", @"com.apple.TextEdit"]) {
             bundleID = bundle;
             written = nil;
             writes = 0;
@@ -182,8 +195,28 @@ int main(void) {
         testWritable = YES;
         writeResult = kAXErrorCannotComplete;
         assert(ATTEMPT() == Unconfirmed && writes == 2);
+        role = kAXButtonRole;
+        assert(ATTEMPT() == NotEditor && writes == 2);
+        role = kAXTextAreaRole;
+        editName = CFSTR("Édition"); pasteName = CFSTR("Coller");
+        assert(pasteCommand(123));
+        malformed = YES;
+        assert(!pasteCommand(123));
+        malformed = NO;
+        badKey = YES;
+        assert(!pasteCommand(123));
+        commandID = CFSTR("ForcePaste");
+        assert(!pasteCommand(123));
+        commandID = CFSTR("Paste");
+        assert(pasteCommand(123));
+        commandID = NULL;
+        badKey = NO;
+        changeAfterPress = YES;
+        pressResult = kAXErrorActionUnsupported;
+        assert(!sona_paste(123, saved, revision) && posts == 2);
         sona_release_field(saved);
-        CFRelease(focused);
+        CFRelease(old);
+        CFRelease(bar); CFRelease(edit); CFRelease(menu); CFRelease(pasteItem);
         puts("macOS: direct input, focus, permission, secure field, fallback and timeout passed");
     }
 }

@@ -23,7 +23,7 @@ int main(void) {
             assert(!checkAX(@"org.example.Editor", NO));
             assert(!lastOptions[prompt]);
         }
-        assert(sona_request_access(true) == 0);
+        assert(sona_request_access(true, true) == 0);
         assert([lastOptions[prompt] boolValue]);
         if (sona_scoped()) assert([lastOptions[targetKey()] isEqual:allTarget()]);
         else assert(lastOptions.count == 1);

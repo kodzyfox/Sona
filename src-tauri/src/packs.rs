@@ -116,7 +116,10 @@ pub fn install(
     };
     check()?;
     let output = pack.file(dir);
-    if output.exists() {
+    // A zero-byte file is absent from installed(). Allow a verified download
+    // to replace it at rename time, without removing any data up front.
+    if output.exists() && !fs::symlink_metadata(&output).is_ok_and(|m| m.is_file() && m.len() == 0)
+    {
         return Err("Пакет уже установлен.".into());
     }
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -191,6 +194,21 @@ pub fn install(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "downloads one TinyASR pack from Hugging Face"]
+    fn install_over_empty_pack() {
+        let dir = std::env::temp_dir().join(format!("sona-pack-test-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let pack = optional("fr-de").unwrap();
+        fs::write(pack.file(&dir), []).unwrap();
+        let mut steps = vec![];
+        let result = install(&dir, pack, &AtomicBool::new(false), |n| steps.push(n));
+        let languages = available(&installed(&dir));
+        fs::remove_dir_all(&dir).unwrap();
+        result.unwrap();
+        assert!(languages.contains(&"fr".into()) && languages.contains(&"de".into()));
+        assert_eq!(steps.last(), Some(&98));
+    }
     #[test]
     fn catalog_and_integrity() {
         let mut ids = std::collections::BTreeSet::new();

@@ -140,7 +140,7 @@ fn ui_ready(app: AppHandle, window: tauri::WebviewWindow, component: String) {
                     && c.live.note == "Речь не распознана"
                 {
                     drop(c);
-                    if std::env::args().any(|a| a == "--measure-idle") {
+                    if std::env::args_os().skip(1).any(|a| a == "--measure-idle") {
                         println!("Background idle");
                         std::thread::sleep(Duration::from_secs(16));
                         // Exercise the same lazy reload path used by a cold dictation.
@@ -184,6 +184,7 @@ fn ui_ready(app: AppHandle, window: tauri::WebviewWindow, component: String) {
     }
 }
 struct AppState {
+    settings_recovered: bool,
     extras: PathBuf,
     download: Mutex<Option<Arc<AtomicBool>>>,
     store: Mutex<Store>,
@@ -194,6 +195,7 @@ struct AppState {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Snapshot {
+    settings_recovered: bool,
     installed: BTreeMap<String, u64>,
     engines: Vec<&'static str>,
     prefs: Preferences,
@@ -247,9 +249,14 @@ fn snapshot(app: AppHandle, state: State<AppState>) -> Result<Snapshot, String> 
     let autostart = app.autolaunch().is_enabled().unwrap_or(false);
     let access = platform::access();
     let backup = app.try_state::<Probe>().is_none() && shortcut::sync_backup(&app, &prefs.shortcut);
+    let engines = engines::installed(&state.extras.join("engines"));
+    let full_access = platform::full_access();
+    let scoped = platform::scoped();
+    let microphone_status = platform::microphone_status();
     let c = state.control.lock().unwrap();
     Ok(Snapshot {
-        engines: engines::installed(&state.extras.join("engines")),
+        settings_recovered: state.settings_recovered,
+        engines,
         installed,
         backup,
         prefs,
@@ -257,9 +264,9 @@ fn snapshot(app: AppHandle, state: State<AppState>) -> Result<Snapshot, String> 
         live: c.live.clone(),
         autostart,
         access,
-        full_access: platform::full_access(),
-        scoped: platform::scoped(),
-        microphone_status: platform::microphone_status(),
+        full_access,
+        scoped,
+        microphone_status,
         shortcut_error: c.shortcut_error.clone(),
         platform: std::env::consts::OS,
         wayland: platform::wayland(),
@@ -564,15 +571,15 @@ fn save_preferences(
 }
 
 #[tauri::command]
-fn request_access(window: tauri::WebviewWindow, all: bool) -> Result<i32, String> {
+fn request_access(window: tauri::WebviewWindow, all: bool, english: bool) -> Result<i32, String> {
     if window.label() != "main" || window.try_state::<Probe>().is_some() {
         return Err("Запрос доступен только в главном окне Sona.".into());
     }
     #[cfg(target_os = "macos")]
-    return platform::request_access(all);
+    return platform::request_access(all, english);
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = all;
+        let _ = (all, english);
         Err("Только для macOS".into())
     }
 }
@@ -1098,7 +1105,7 @@ fn worker(app: AppHandle, jobs: Receiver<Job>) {
         }
         Ok::<_, String>(process)
     };
-    let hidden = std::env::args().any(|a| a == "--hidden");
+    let hidden = std::env::args_os().skip(1).any(|a| a == "--hidden");
     let mut engine = if hidden {
         None
     } else {
@@ -1243,12 +1250,16 @@ fn main() {
         return;
     }
     #[cfg(target_os = "macos")]
-    if std::env::args().nth(1).as_deref() == Some("--test-brave-paste") {
-        let pid = std::env::args()
-            .nth(2)
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--test-brave-paste")) {
+        let pid = args
+            .next()
+            .and_then(|v| v.into_string().ok())
             .and_then(|v| v.parse().ok())
             .unwrap_or_default();
-        let token = std::env::args().nth(3).unwrap_or_default();
+        let token = args
+            .next()
+            .and_then(|v| v.into_string().ok())
+            .unwrap_or_default();
         match platform::test_brave_paste(pid, &token) {
             Ok(()) => println!("Paste command issued"),
             Err(reason) => {
@@ -1259,12 +1270,18 @@ fn main() {
         return;
     }
     #[cfg(target_os = "macos")]
-    if std::env::args().any(|a| a == "--microphone-status") {
+    if std::env::args_os()
+        .skip(1)
+        .any(|a| a == "--microphone-status")
+    {
         println!("microphone: {}", platform::microphone_status());
         return;
     }
     #[cfg(target_os = "macos")]
-    if std::env::args().any(|a| a == "--insertion-status") {
+    if std::env::args_os()
+        .skip(1)
+        .any(|a| a == "--insertion-status")
+    {
         println!(
             "accessibility: {}, scoped: {}, full: {}",
             platform::access(),
@@ -1276,7 +1293,7 @@ fn main() {
         }
         return;
     }
-    let probe = std::env::args().any(|a| a == "--self-test");
+    let probe = std::env::args_os().skip(1).any(|a| a == "--self-test");
     let mut builder = tauri::Builder::default();
     if !probe {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
@@ -1309,12 +1326,12 @@ fn main() {
                 .build(),
         )
         .setup(move |app| {
-            let store = if probe {
+            let mut store = if probe {
                 app.manage(Probe(std::sync::atomic::AtomicU8::new(0)));
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_secs(
-                        if std::env::args().any(|a| a == "--measure-idle") {
+                        if std::env::args_os().skip(1).any(|a| a == "--measure-idle") {
                             40
                         } else {
                             14
@@ -1329,7 +1346,7 @@ fn main() {
                 std::fs::create_dir_all(&dir)?;
                 Store::open(&dir.join("sona.sqlite"))?
             };
-            let prefs = store.load()?;
+            let (prefs, settings_recovered) = store.load_at_startup()?;
             let shortcut_error = if !probe && !platform::wayland() {
                 shortcut::register(app.handle(), &prefs.shortcut)
                     .err()
@@ -1344,6 +1361,7 @@ fn main() {
                 app.path().app_local_data_dir()?.join("packs")
             };
             app.manage(AppState {
+                settings_recovered,
                 extras,
                 download: Mutex::new(None),
                 store: Mutex::new(store),
@@ -1365,7 +1383,7 @@ fn main() {
             if !probe {
                 shortcut::sync_backup(app.handle(), &prefs.shortcut);
             }
-            if std::env::args().any(|a| a == "--hidden")
+            if std::env::args_os().skip(1).any(|a| a == "--hidden")
                 && let Some(w) = app.get_webview_window("main")
             {
                 w.hide()?;
@@ -1475,6 +1493,7 @@ fn remove_shared_pack_keeps_data_and_resets_only_missing_languages() {
     store.record("fr", 2, "Bonjour", None).unwrap();
     std::fs::write(packs::optional("fr-de").unwrap().file(&extras), b"test").unwrap();
     let state = AppState {
+        settings_recovered: false,
         extras: extras.clone(),
         store: Mutex::new(store),
         download: Mutex::new(None),

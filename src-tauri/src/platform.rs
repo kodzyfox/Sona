@@ -80,7 +80,7 @@ impl ClipboardState {
         if let Some(previous) = previous {
             let state = self.0.clone();
             let sent = text.to_owned();
-            std::thread::spawn(move || {
+            let _ = std::thread::Builder::new().spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(650));
                 if let Some(board) = state.lock().unwrap().as_mut()
                     && unchanged(board, revision, &sent)
@@ -127,7 +127,7 @@ pub fn deliver(
     )
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 pub type Target = usize;
 #[cfg(not(target_os = "macos"))]
 fn insert(_: &Target, _: &str) -> Delivery {
@@ -163,7 +163,7 @@ mod imp {
         fn sona_scoped() -> bool;
         fn sona_full_access() -> bool;
         fn sona_target_access(pid: i32) -> bool;
-        fn sona_request_access(all: bool) -> i32;
+        fn sona_request_access(all: bool, english: bool) -> i32;
         fn sona_capture_field(pid: i32, failure: *mut i32) -> *mut c_void;
         fn sona_release_field(field: *mut c_void);
         fn sona_insert(pid: i32, field: *mut c_void, bytes: *const u8, length: usize) -> i32;
@@ -180,6 +180,20 @@ mod imp {
             ("Telegram", c"com.tdesktop.Telegram"),
             ("Discord", c"com.hnc.Discord"),
             ("VS Code", c"com.microsoft.VSCode"),
+            ("Edge", c"com.microsoft.edgemac"),
+            ("Arc", c"company.thebrowser.Browser"),
+            ("Firefox", c"org.mozilla.firefox"),
+            ("Slack", c"com.tinyspeck.slackmacgap"),
+            ("Notion", c"notion.id"),
+            ("Teams", c"com.microsoft.teams2"),
+            ("Vesktop", c"dev.vencord.vesktop"),
+            ("Antigravity IDE", c"com.google.antigravity-ide"),
+            ("Word", c"com.microsoft.Word"),
+            ("Notes", c"com.apple.Notes"),
+            ("Mail", c"com.apple.mail"),
+            ("Messages", c"com.apple.MobileSMS"),
+            ("Pages", c"com.apple.iWork.Pages"),
+            ("TextEdit", c"com.apple.TextEdit"),
         ]
         .into_iter()
         .filter_map(|(name, id)| {
@@ -239,8 +253,8 @@ mod imp {
     pub fn full_access() -> bool {
         unsafe { sona_full_access() }
     }
-    pub fn request_access(all: bool) -> Result<i32, String> {
-        match unsafe { sona_request_access(all) } {
+    pub fn request_access(all: bool, english: bool) -> Result<i32, String> {
+        match unsafe { sona_request_access(all, english) } {
             -2 => Err("Выбери приложение для диктовки, например «Заметки».".into()),
             -1 => Err("Открой настройки доступа в macOS.".into()),
             state => Ok(state),
@@ -317,18 +331,44 @@ mod imp {
 #[cfg(windows)]
 mod imp {
     use windows_sys::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
-    pub fn target() -> Option<usize> {
+    // Child controls can change focus without changing the foreground window.
+    // These are comparison tokens only, never dereferenced or used to set focus.
+    #[derive(Clone, Copy, PartialEq)]
+    pub struct Target {
+        pid: u32,
+        window: usize,
+        focus: usize,
+    }
+    pub fn target() -> Option<Target> {
         unsafe {
             let hwnd = GetForegroundWindow();
             let mut pid = 0;
-            GetWindowThreadProcessId(hwnd, &mut pid);
-            (pid != 0 && pid != std::process::id()).then_some(hwnd as usize)
+            let thread = GetWindowThreadProcessId(hwnd, &mut pid);
+            if thread == 0 || pid == 0 || pid == std::process::id() {
+                return None;
+            }
+            let mut info = GUITHREADINFO {
+                cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+                ..Default::default()
+            };
+            if GetGUIThreadInfo(thread, &mut info) == 0
+                || info.hwndFocus.is_null()
+                || !info.hwndMenuOwner.is_null()
+                || GetForegroundWindow() != hwnd
+            {
+                return None;
+            }
+            Some(Target {
+                pid,
+                window: hwnd as usize,
+                focus: info.hwndFocus as usize,
+            })
         }
     }
     pub fn clipboard_revision() -> u32 {
         unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() }
     }
-    pub fn paste(hwnd: usize, mut ready: impl FnMut() -> bool) -> bool {
+    pub fn paste(destination: Target, mut ready: impl FnMut() -> bool) -> bool {
         let key = |vk, flags| INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
@@ -348,12 +388,12 @@ mod imp {
             key(VK_CONTROL, KEYEVENTF_KEYUP),
         ];
         for _ in 0..40 {
-            if [VK_SHIFT, VK_CONTROL, VK_MENU]
+            if [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
                 .iter()
                 .all(|vk| unsafe { GetAsyncKeyState(*vk as i32) } >= 0)
             {
                 return ready()
-                    && target() == Some(hwnd)
+                    && target() == Some(destination)
                     && unsafe { SendInput(4, keys.as_ptr(), std::mem::size_of::<INPUT>() as i32) }
                         == 4;
             }

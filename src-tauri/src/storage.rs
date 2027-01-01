@@ -43,7 +43,7 @@ impl Default for Preferences {
             palette: "coral".into(),
             onboarded: false,
             microphone: String::new(),
-            language: "ru".into(),
+            language: "en".into(),
             favorites: vec![],
             auto_languages: vec![],
             mixed_languages: vec!["ru".into(), "en".into()],
@@ -186,15 +186,52 @@ impl Store {
         }
         Ok(Self(c))
     }
-    pub fn load(&self) -> Result<Preferences, String> {
+    fn settings_json(&self) -> Result<Option<String>, String> {
         use rusqlite::OptionalExtension;
-        let s: Option<String> = self
-            .0
+        self.0
             .query_row("SELECT data FROM settings WHERE id=1", [], |r| r.get(0))
             .optional()
-            .map_err(err)?;
-        s.map(|s| serde_json::from_str(&s).map_err(err))
+            .map_err(err)
+    }
+    pub fn load(&self) -> Result<Preferences, String> {
+        self.settings_json()?
+            .map(|s| serde_json::from_str(&s).map_err(err))
             .unwrap_or_else(|| Ok(Preferences::default()))
+    }
+    // Only recover a malformed preferences document. SQLite errors must not
+    // trigger a reset. Keep the original in the same database, atomically.
+    pub fn load_at_startup(&mut self) -> Result<(Preferences, bool), String> {
+        let Some(raw) = self.settings_json()? else {
+            return Ok((Preferences::default(), false));
+        };
+        if let Ok(prefs) = serde_json::from_str(&raw) {
+            return Ok((prefs, false));
+        }
+        let safe = Preferences {
+            history: false,
+            paste: false,
+            ..Preferences::default()
+        };
+        let tx = self.0.transaction().map_err(err)?;
+        tx.execute(
+            "CREATE TABLE IF NOT EXISTS settings_recovery (data TEXT NOT NULL)",
+            [],
+        )
+        .map_err(err)?;
+        tx.execute("INSERT INTO settings_recovery(data) VALUES (?1)", [&raw])
+            .map_err(err)?;
+        if tx
+            .execute(
+                "UPDATE settings SET data=?1 WHERE id=1 AND data=?2",
+                params![serde_json::to_string(&safe).map_err(err)?, raw],
+            )
+            .map_err(err)?
+            != 1
+        {
+            return Err("Settings changed during recovery".into());
+        }
+        tx.commit().map_err(err)?;
+        Ok((safe, true))
     }
     pub fn save(&self, p: &Preferences) -> Result<(), String> {
         p.validate()?;
@@ -405,4 +442,28 @@ fn undo_keeps_metadata() {
     store.restore(e).unwrap();
     let e = store.history().unwrap().pop().unwrap();
     assert!(e.pinned && e.favorite && e.source == "Safari" && e.original.is_some());
+}
+
+#[test]
+fn startup_recovers_only_invalid_preferences_and_keeps_history() {
+    let mut store = Store::open(Path::new(":memory:")).unwrap();
+    let (fresh, recovered) = store.load_at_startup().unwrap();
+    assert!(!fresh.onboarded && !recovered);
+    assert_eq!(fresh.language, "en");
+    store.record("ru", 1, "Привет", None).unwrap();
+    store
+        .0
+        .execute("INSERT INTO settings VALUES (1,'{broken')", [])
+        .unwrap();
+    let (prefs, recovered) = store.load_at_startup().unwrap();
+    assert!(recovered && !prefs.history && !prefs.paste && !prefs.onboarded);
+    assert_eq!(store.history().unwrap().len(), 1);
+    let backup: String = store
+        .0
+        .query_row("SELECT data FROM settings_recovery", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(backup, "{broken");
+    assert!(!store.load_at_startup().unwrap().1);
+    store.0.execute("DROP TABLE settings", []).unwrap();
+    assert!(store.load_at_startup().is_err());
 }

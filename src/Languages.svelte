@@ -1,9 +1,10 @@
 <script lang="ts">
   import { tr, ui } from './locale.svelte';
 
-  import { Channel, invoke } from '@tauri-apps/api/core';
+  import { invoke } from '@tauri-apps/api/core';
   import { Check, Star, Download, Trash2, Search, X, Globe2 } from '@lucide/svelte';
   import {
+    installPack,
     packs,
     base,
     title,
@@ -116,13 +117,11 @@
     message = '';
     confirm = '';
     canceling = false;
-    const progress = new Channel<number>();
-    progress.onmessage = (n) => {
-      if (busy === id) percent = n;
-    };
     try {
       const before = codes;
-      installed = await invoke<Installed>('install_pack', { id, progress });
+      installed = await installPack(id, (n) => {
+        if (busy === id) percent = n;
+      });
       added = installedCodes(installed).filter((c) => !before.includes(c));
       show(0);
       message = tr('Пакет установлен. Нажми на язык, чтобы диктовать на нём.');

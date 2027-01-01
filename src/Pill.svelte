@@ -49,7 +49,7 @@
 <div
   class={[
     'mini',
-    { done, glow, preview, brief: done && !live.note, long: done && message.length > 32 },
+    { done, glow, preview, sample, brief: done && !live.note, long: done && message.length > 32 },
   ]}
   style:--power={strength}
   style:--tint={strength * 65 + '%'}
@@ -343,7 +343,7 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .signal i {
+    .mini:not(.sample) .signal i {
       height: calc(3px + 18px * var(--power));
     }
     .glow::after {

@@ -11,20 +11,23 @@ header{color:#61e1b7;font-weight:650;font-size:20px}
 h1{font-size:30px;letter-spacing:-.03em;margin:28px 0 8px}
 p,small,output{color:#b4c3c4}
 section{margin:28px 0}
-textarea,div{display:block;width:100%;min-height:98px;padding:15px;box-sizing:border-box;font:inherit;background:#182526;border:1px solid #425052;border-radius:12px;margin:8px 0}
+textarea,div,input{display:block;width:100%;min-height:98px;padding:15px;box-sizing:border-box;font:inherit;background:#182526;border:1px solid #425052;border-radius:12px;margin:8px 0}
 :focus{outline:2px solid #61e1b7}
 output{font-size:14px}
 section:focus-within output,output.ok{color:#61e1b7}
 </style>
 <header>Sona</header>
 <h1>Проверка вставки в браузере</h1>
-<p>Поставь курсор в первое поле, удерживай Ctrl + Shift + Пробел и скажи «Проверка». Отпусти клавиши и дождись текста. Повтори во втором поле.</p>
+<p>Поставь курсор в первое поле, удерживай выбранную клавишу и скажи «Проверка». Отпусти клавиши и дождись текста. Повтори в остальных полях.</p>
 <section><label for="plain">Обычное текстовое поле</label><textarea id="plain" spellcheck="false"></textarea><output>Нажми внутри поля</output></section>
 <section><span id="name">Поле сообщения</span><div contenteditable="true" role="textbox" aria-labelledby="name" spellcheck="false"></div><output>Нажми внутри поля</output></section>
+<section><label for="short">Однострочное поле</label><input id="short" type="text"><output>Нажми внутри поля</output></section>
 <small>Страница работает локально. Она не отправляет и не сохраняет текст.</small>
 <script>
+// Safari uses the same window-identity guard as the isolated Chromium tests.
+if(/^#[0-9a-f]{32}$/.test(location.hash))document.title='Sona Paste Test '+location.hash.slice(1)
 for(const section of document.querySelectorAll('section')){
- const field=section.querySelector('textarea,div'),out=section.querySelector('output')
+ const field=section.querySelector('textarea,div,input'),out=section.querySelector('output')
  let paste=false
  function update(){
  const filled=Boolean(field.value??field.textContent)
