@@ -4,7 +4,7 @@
 
 Диктуй прямо в поле ввода. Sona распознаёт речь на устройстве с помощью [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR). Интернет и аккаунт для диктовки не нужны.
 
-**Скачать**　[Windows x64 (.exe)](https://github.com/kodzyfox/Sona/releases/download/v1.1.0/Sona-1.1.0-windows-x86_64.exe) · [macOS Apple Silicon (.dmg)](https://github.com/kodzyfox/Sona/releases/download/v1.1.0/Sona-1.1.0-macOS-arm64.dmg) · [Собрать для Linux](https://github.com/kodzyfox/Sona/actions/workflows/build-linux.yml)
+**Скачать**　[Windows x64 (.exe)](https://github.com/kodzyfox/Sona/releases/download/v1.2.0/Sona-1.2.0-windows-x86_64.exe) · [macOS Apple Silicon (.dmg)](https://github.com/kodzyfox/Sona/releases/download/v1.2.0/Sona-1.2.0-macOS-arm64.dmg) · [Собрать для Linux](https://github.com/kodzyfox/Sona/actions/workflows/build-linux.yml)
 
 <p align="center">
   <img src="docs/media/dictation.png" width="600" alt="Окно Sona с микрофоном и последними диктовками">

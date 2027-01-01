@@ -4,7 +4,7 @@
 
 Dictate directly into your apps. Sona turns speech into text offline with [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR). No account required.
 
-**Download**　[Windows x64 (.exe)](https://github.com/kodzyfox/Sona/releases/download/v1.1.0/Sona-1.1.0-windows-x86_64.exe) · [macOS Apple Silicon (.dmg)](https://github.com/kodzyfox/Sona/releases/download/v1.1.0/Sona-1.1.0-macOS-arm64.dmg) · [Build for Linux](https://github.com/kodzyfox/Sona/actions/workflows/build-linux.yml)
+**Download**　[Windows x64 (.exe)](https://github.com/kodzyfox/Sona/releases/download/v1.2.0/Sona-1.2.0-windows-x86_64.exe) · [macOS Apple Silicon (.dmg)](https://github.com/kodzyfox/Sona/releases/download/v1.2.0/Sona-1.2.0-macOS-arm64.dmg) · [Build for Linux](https://github.com/kodzyfox/Sona/actions/workflows/build-linux.yml)
 
 <p align="center">
   <img src="docs/assets/en-dictation.png" width="600" alt="Sona dictation screen with microphone and recent transcripts">

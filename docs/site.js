@@ -1,4 +1,4 @@
-import { copy } from './copy.js';
+import { copy } from './copy.js?v=3';
 import { wave } from './wave.js?v=2';
 const $ = (q) => document.querySelector(q);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
